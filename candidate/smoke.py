@@ -29,10 +29,11 @@ try:
     else:
         raise RuntimeError("No HTTP readiness within 240 seconds")
     script = """
-import hashlib, importlib.util, json
+import hashlib, importlib.util, importlib.metadata, json, subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from music_assistant.providers.plex_connect import plextv
+from music_assistant.providers.plex_connect.queue_client import PlayerQueueClient
 from music_assistant.providers.plex.profiles import (
     PlexHomeProfile, PlexProfileAuthError, authorize_home_profile, verify_profile_identity,
 )
@@ -41,7 +42,16 @@ m = json.loads((root/'alarmclock-build.json').read_text())
 for name, hashes in m['files'].items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == hashes['after'], name
 assert 'restore_playback' in (root/'music_assistant/controllers/player_queues/controller.py').read_text()
-assert m['revision'] == 'afbf2fa71225f7100727233d17b5d0cd14750c7c'
+assert m['revision'] == '4a57a28ee9b3b99ac9bd8e489f93440e640f0d70'
+assert m['base_revision'] == 'a7af18f396439d2557a64c4d192b06c8ea56e6d7'
+assert importlib.metadata.version('music-assistant') == '2.10.14'
+for package, version in [('aiohttp', '3.14.4'), ('certifi', '2026.10.19'), ('pillow', '13.0.0')]:
+    assert importlib.metadata.version(package) == version, package
+assert Path('/usr/bin/tini').is_file()
+airplay = list((root/'music_assistant/providers/airplay/bin').glob('cliairplay-linux-*'))
+assert len(airplay) == 1
+subprocess.run([str(airplay[0]), '--check'], check=True)
+assert callable(PlayerQueueClient.query)
 child = SimpleNamespace(id=2, authToken='ci-child')
 owner = SimpleNamespace(id=1, authToken='ci-owner', switchHomeUser=lambda user, pin=None: child)
 selected = authorize_home_profile(owner, PlexHomeProfile('2', 'Child', user=object()))

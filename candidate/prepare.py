@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
-BASE = "6ab5bfa63f02d0daa237d342097a42feae5c5aae"
-REVISION = "afbf2fa71225f7100727233d17b5d0cd14750c7c"
+BASE = "a7af18f396439d2557a64c4d192b06c8ea56e6d7"
+REVISION = "4a57a28ee9b3b99ac9bd8e489f93440e640f0d70"
 source = Path("companion")
 output = Path("candidate/overlay")
 
