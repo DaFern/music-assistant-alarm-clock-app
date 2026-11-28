@@ -1,11 +1,25 @@
-# Music Assistant — 2.10.14-alarmclock.1 (integration branch only)
+# Music Assistant — 2.10.14-alarmclock.1
 
-This branch integrates stable 2.10.14 while retaining the alarm, Alexa recovery,
-Plex Home and per-player Plex queue repairs. It is **not deployed or promoted to
-app main**. See [the integration report](../docs/2.10.14-integration.md) for
-source/image provenance, regenerated input guards and validation limitations.
-Native candidate and final-wrapper verification are required before release.
-Do not install this branch as an automatic update to the current app.
+Updates the server base to stable 2.10.14 while retaining the alarm, Alexa
+recovery, Plex Home and per-player Plex queue repairs. Server source
+`4a57a28ee9b3b99ac9bd8e489f93440e640f0d70` is published on
+`DaFern/music-assistant-alarm-clock-server:ha-alarmclock-2.10.14`; the previous
+2.10.12 source line remains available for rollback.
+
+The immutable base index is
+`sha256:19ebf5aac6c42b7a3f41b3e316f033b5a0f03d88e7943f9e393712efef625969`.
+Native amd64 and arm64 candidate startup and final wrapper checks passed.
+The existing Alexa method and timeline helper are unchanged; installer input
+hashes were regenerated against the reviewed merged source without disabling
+guards. Alarm templates remain pinned by commit and checksum.
+
+See [the integration report](../docs/2.10.14-integration.md) for CI evidence,
+test skips, baseline check failures and physical-acceptance limitations.
+The queue identity repair still needs live multi-player/Plexamp acceptance.
+
+Updating restarts **Music Assistant only**, interrupts audio briefly, and
+preserves the existing app slug, options and data. Take a fresh app backup and
+avoid an active alarm. No Home Assistant Core restart is required.
 
 # Music Assistant — 2.10.12-alarmclock.10
 
