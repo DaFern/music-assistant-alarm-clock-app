@@ -1,3 +1,31 @@
+# Music Assistant — 2.10.12-alarmclock.10
+
+Adds Plex Home profile selection, transient PIN entry and encrypted profile-scoped
+source credentials for [issue #6](https://github.com/DaFern/HA-Alarm-Clock/issues/6).
+Existing sources are not automatically changed. Reconfigure or add a Plex source
+to select a Home profile; use the existing MA user source filters to assign it.
+Failed profile authorization never falls back to the owner's Plex identity.
+
+The server deployment merge is
+`DaFern/music-assistant-alarm-clock-server@afbf2fa71225f7100727233d17b5d0cd14750c7c`.
+It preserves the alarm-bearing source from the previous image. All .9 Alexa
+recovery, timeline and queue-mode/external-dismissal installers remain unchanged.
+The app slug, options and data directory stay the same.
+
+The immutable base index is
+`sha256:6e2892d6283fc146408223402f3210cdd4d8c12810c5ffa8e13c8cf7107d6db5`.
+[Candidate CI 46160494472](https://github.com/DaFern/music-assistant-alarm-clock-app/actions/runs/46160494472)
+passed isolated native amd64 and arm64 HTTP boot, installed source hashes and
+Plex Home identity probes. Anonymous index access and both architectures were
+verified separately. Local checks passed 365 focused server tests and 26 Alexa
+recovery tests; full-project type checking retains its documented baseline errors.
+The final wrapper build/regressions must pass before live deployment.
+
+Updating restarts MA and interrupts audio. Back up the current app first and
+avoid an active alarm. This is not a Home Assistant Core update. Real Plex Home
+acceptance with household profiles, permissions, playlists, PINs and reauthorization
+remains required; build/startup tests do not prove those live account behaviors.
+
 # Music Assistant — 2.10.12-alarmclock.8
 
 The app and sidebar now use the Music Assistant name and icon. Alarm setup,
