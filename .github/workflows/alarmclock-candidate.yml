@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: DaFern/music-assistant-alarm-clock-server
-          ref: f0c825c708fcca577430aac46aa30f8cbf23b79b
+          ref: afbf2fa71225f7100727233d17b5d0cd14750c7c
           path: companion
           fetch-depth: 0
           persist-credentials: false
@@ -42,7 +42,7 @@ jobs:
           context: candidate
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/dafern/music-assistant-alarm-clock-server:2.10.12-alarmclock.2
+          tags: ghcr.io/dafern/music-assistant-alarm-clock-server:2.10.12-alarmclock.10-base
           provenance: mode=max
           sbom: true
       - name: Inspect published manifest

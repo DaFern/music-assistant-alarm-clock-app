@@ -31,12 +31,27 @@ try:
     script = """
 import hashlib, importlib.util, json
 from pathlib import Path
+from types import SimpleNamespace
 from music_assistant.providers.plex_connect import plextv
+from music_assistant.providers.plex.profiles import (
+    PlexHomeProfile, PlexProfileAuthError, authorize_home_profile, verify_profile_identity,
+)
 root = Path(importlib.util.find_spec('music_assistant').origin).resolve().parent.parent
 m = json.loads((root/'alarmclock-build.json').read_text())
 for name, hashes in m['files'].items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == hashes['after'], name
 assert 'restore_playback' in (root/'music_assistant/controllers/player_queues/controller.py').read_text()
+assert m['revision'] == 'afbf2fa71225f7100727233d17b5d0cd14750c7c'
+child = SimpleNamespace(id=2, authToken='ci-child')
+owner = SimpleNamespace(id=1, authToken='ci-owner', switchHomeUser=lambda user, pin=None: child)
+selected = authorize_home_profile(owner, PlexHomeProfile('2', 'Child', user=object()))
+assert selected is child
+try:
+    verify_profile_identity(owner, '2')
+except PlexProfileAuthError:
+    pass
+else:
+    raise AssertionError('Plex Home identity check accepted the owner')
 print(json.dumps(m))
 """
     print(run("exec", name, "/app/venv/bin/python", "-c", script))
