@@ -1,3 +1,22 @@
+# Music Assistant — 2.10.14-alarmclock.2
+
+Replaces `internal_error` after a rejected unauthenticated local Plex connection
+with a clear explanation that Plex authentication is required, directing users
+to **Plex account (recommended)**. This applies to adding and reconfiguring a
+source; it does not change credentials or weaken Home profile authorization.
+
+Server source: `6beb203123a01337161d13262cccff91ba28fd38`. Only Plex setup and
+message files changed from .1. Alarm/Alexa installers, their input guards, the
+timeline helper and pinned alarm templates are retained unchanged.
+
+Immutable base:
+`sha256:2f4d49da3c8ec94093ce822fd7b6789367f26ae56e4432175d4e892a73200356`.
+See [release validation](../docs/2.10.14-alarmclock.2.md) for build evidence and
+test limitations.
+
+The app slug, options and data paths are unchanged. Installing this update
+restarts Music Assistant only; no Home Assistant Core restart is required.
+
 # Music Assistant — 2.10.14-alarmclock.1
 
 Updates the server base to stable 2.10.14 while retaining the alarm, Alexa

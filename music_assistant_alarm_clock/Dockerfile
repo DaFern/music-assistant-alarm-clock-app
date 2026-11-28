@@ -1,4 +1,4 @@
-FROM ghcr.io/dafern/music-assistant-alarm-clock-server@sha256:19ebf5aac6c42b7a3f41b3e316f033b5a0f03d88e7943f9e393712efef625969
+FROM ghcr.io/dafern/music-assistant-alarm-clock-server@sha256:2f4d49da3c8ec94093ce822fd7b6789367f26ae56e4432175d4e892a73200356
 COPY install_alexa_recovery.py alexa_recovery_timeline.py /tmp/
 RUN python /tmp/install_alexa_recovery.py && rm /tmp/install_alexa_recovery.py /tmp/alexa_recovery_timeline.py
 ADD --checksum=sha256:aaceedf0e734a7eb36e4a598f996d82534ee6308b12dfcaab3f7738e44df7505 https://raw.githubusercontent.com/DaFern/HA-Alarm-Clock/3c983f0b103045af9b6105da42c4ca7b95ae993d/prototypes/ma_one_shot/alarm_commands.py.txt /tmp/alarm_commands.py.txt
