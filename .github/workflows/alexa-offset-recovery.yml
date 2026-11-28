@@ -4,6 +4,8 @@ on:
     paths:
       - music_assistant_alarm_clock/**
       - tests/alexa_offset/**
+      - tests/integration/**
+      - tests/verify_queue_modes.py
       - .github/workflows/alexa-offset-recovery.yml
   workflow_dispatch:
 permissions:
@@ -50,6 +52,10 @@ jobs:
           -v "$PWD/alarm-project:/workspace:ro" -w /workspace
           ma-alexa-recovery-check -c
           "mkdir -p /data/v2/cache/opencode && python -B -m unittest discover -s tests -p 'test_*.py' -q"
+      - name: Check upstream and Alexa recovery coexistence
+        run: >-
+          docker run --rm --entrypoint python -v "$PWD:/workspace:ro" -w /workspace
+          ma-alexa-recovery-check -B -m unittest discover -s tests/integration -p 'test*.py' -v
       - name: Verify installed alarm commands match tested templates
         run: >-
           docker run --rm --entrypoint python

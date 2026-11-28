@@ -4,7 +4,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 
-EXPECTED = "c65595d46307435b81d96f062cd97dc76ff6f93a84484882d8bb71e79fd1cc26"
+EXPECTED = "b4cd60dce3c824503ddc8d430ae9dd98419c71d09c44e325213ed72312841fcb"
 
 
 def candidate(raw, alarms, tests):

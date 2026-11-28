@@ -1,3 +1,12 @@
+# Music Assistant — 2.10.14-alarmclock.1 (integration branch only)
+
+This branch integrates stable 2.10.14 while retaining the alarm, Alexa recovery,
+Plex Home and per-player Plex queue repairs. It is **not deployed or promoted to
+app main**. See [the integration report](../docs/2.10.14-integration.md) for
+source/image provenance, regenerated input guards and validation limitations.
+Native candidate and final-wrapper verification are required before release.
+Do not install this branch as an automatic update to the current app.
+
 # Music Assistant — 2.10.12-alarmclock.10
 
 Adds Plex Home profile selection, transient PIN entry and encrypted profile-scoped

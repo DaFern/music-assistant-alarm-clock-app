@@ -1,6 +1,7 @@
 """Verify exact tested command ASTs in the built app, retaining recovery hooks."""
 import ast
 import inspect
+import os
 from pathlib import Path
 import runpy
 
@@ -16,20 +17,22 @@ def methods(source):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
-root = Path("/workspace/alarm-project/prototypes/ma_one_shot")
+workspace = Path(__file__).resolve().parents[1]
+alarm_project = Path(os.environ.get("ALARM_PROJECT_ROOT", workspace / "alarm-project"))
+root = alarm_project / "prototypes/ma_one_shot"
 expected = methods("class Host:\n" + (root / "test_commands.py.txt").read_text()
                    + "\n" + (root / "alarm_commands.py.txt").read_text())
 installed = methods(inspect.getsource(PlayerQueuesController))
 for name, body in expected.items():
     assert installed.get(name) == body, f"Installed method differs: {name}"
 builder = runpy.run_path(str(root / "build_patch.py"))
-fixture = Path("/workspace/alarm-project/tests/fixtures/pinned_queue_controls.py.txt").read_text()
+fixture = (alarm_project / "tests/fixtures/pinned_queue_controls.py.txt").read_text()
 controls = methods("class Host:\n" + builder["external_command_hooks"](fixture))
 for name, body in controls.items():
     assert installed.get(name) == body, f"Installed queue control differs: {name}"
 assert callable(PlayerQueuesController.recover_alexa_flow)
 assert "remember_flow(" in inspect.getsource(audio)
-manifest = Path("/workspace/music_assistant_alarm_clock/config.yaml").read_text()
+manifest = (workspace / "music_assistant_alarm_clock/config.yaml").read_text()
 assert 'name: "Music Assistant"' in manifest
 assert 'panel_title: "Music Assistant"' in manifest
 assert "panel_icon: mdi:music-assistant" in manifest
