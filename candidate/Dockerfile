@@ -4,6 +4,6 @@ COPY install.py /opt/alarmclock/install.py
 RUN /app/venv/bin/python /opt/alarmclock/install.py
 LABEL org.opencontainers.image.title="MA – HA Alarm Clock" \
       org.opencontainers.image.source="https://github.com/DaFern/music-assistant-alarm-clock-app" \
-       org.opencontainers.image.revision="4a57a28ee9b3b99ac9bd8e489f93440e640f0d70" \
+       org.opencontainers.image.revision="6beb203123a01337161d13262cccff91ba28fd38" \
       io.hass.name="MA – HA Alarm Clock" \
-       io.hass.version="2.10.14-integration.1-base"
+       io.hass.version="2.10.14-alarmclock.2-base"

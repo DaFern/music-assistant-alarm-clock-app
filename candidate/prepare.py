@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 BASE = "a7af18f396439d2557a64c4d192b06c8ea56e6d7"
-REVISION = "4a57a28ee9b3b99ac9bd8e489f93440e640f0d70"
+REVISION = "6beb203123a01337161d13262cccff91ba28fd38"
 source = Path("companion")
 output = Path("candidate/overlay")
 
