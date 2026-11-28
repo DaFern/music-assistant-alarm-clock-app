@@ -27,16 +27,19 @@ jobs:
       - name: Build hash-guarded recovery app
         run: docker build -t ma-alexa-recovery-check music_assistant_alarm_clock
       - name: Check installed recovery API import
-        run: >-
-          docker run --rm --entrypoint python ma-alexa-recovery-check -c
-          'from music_assistant.controllers.player_queues.controller import PlayerQueuesController;
-           assert callable(PlayerQueuesController.recover_alexa_flow);
-           from music_assistant.providers.plex.profiles import verify_profile_identity;
-           from music_assistant.providers.plex.setup_flow import _select_profile;
-           assert callable(verify_profile_identity) and callable(_select_profile);
-           from music_assistant.controllers.player_queues.alexa_recovery_timeline import remember_flow;
-          import inspect, music_assistant.controllers.streams.audio as audio;
-          assert "remember_flow(" in inspect.getsource(audio)'
+        run: |
+          docker run --rm -i --entrypoint python ma-alexa-recovery-check - <<'PY'
+          import inspect
+          from music_assistant.controllers.player_queues.controller import PlayerQueuesController
+          from music_assistant.providers.plex.profiles import verify_profile_identity
+          from music_assistant.providers.plex.setup_flow import _select_profile
+          from music_assistant.controllers.player_queues.alexa_recovery_timeline import remember_flow
+          import music_assistant.controllers.streams.audio as audio
+
+          assert callable(PlayerQueuesController.recover_alexa_flow)
+          assert callable(verify_profile_identity) and callable(_select_profile)
+          assert "remember_flow(" in inspect.getsource(audio)
+          PY
       - name: Run focused tests in the actual app runtime
         run: >-
           docker run --rm --entrypoint python -v "$PWD:/workspace:ro" -w /workspace
