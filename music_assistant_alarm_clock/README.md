@@ -1,3 +1,22 @@
+# Music Assistant — 2.10.14-alarmclock.3
+
+Pins the alarm companion templates to
+`DaFern/HA-Alarm-Clock@9e03a2d3168d242e58c50765d72a791dfa451968`.
+Adds `stalled_playback_recovery`: after 30 seconds of fresh zero-second
+position reports, the matching HA integration can request one ownership-checked,
+music-only recovery per ring. Recovery never repeats speech or replaces the
+queue; uncertain attempts and another stall fail visibly rather than looping.
+The matching integration and saved-alarm Tests retain Snooze/Dismiss, takeover,
+restoration and manual-volume protections.
+
+The exact 2.10.14 base digest, Alexa recovery/timeline hooks, Plex changes,
+installer hash guards, app slug, options and data are unchanged. Both native
+architectures must pass the existing wrapper build/import/regression/AST checks
+before live installation. Updating restarts Music Assistant and interrupts
+playback; back up first and avoid an active alarm. The matching HA integration
+also requires its separately approved Core restart. Physical audible recovery
+is not established by build or offline tests.
+
 # Music Assistant — 2.10.14-alarmclock.2
 
 Replaces `internal_error` after a rejected unauthenticated local Plex connection
