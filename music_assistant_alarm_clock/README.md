@@ -1,3 +1,19 @@
+# Music Assistant — 2.10.14-alarmclock.4
+
+Pins the corrected companion to
+`DaFern/HA-Alarm-Clock@9afed6a789f806eeb36e5a290145f85f77156993`.
+The stall watchdog now requires advancing player position-report timestamps;
+locally refreshed queue timestamps cannot spend the recovery attempt. Missing
+or stale player reports do not authorize recovery or establish audible playback.
+The matching HA code displays Playback failed on the card and phone after an
+error/block, keeping the existing run controls and avoiding another screen wake.
+
+The immutable base, Alexa/Plex overlays, app slug, options and data are unchanged.
+Native amd64/arm64 build, runtime regression and template-parity checks must pass
+before installation. Updating restarts Music Assistant; matching HA code needs
+its approved Core restart. Back up first and avoid an active alarm. These
+corrections do not explain the 1 December speaker silence or prove audibility.
+
 # Music Assistant — 2.10.14-alarmclock.3
 
 Pins the alarm companion templates to
