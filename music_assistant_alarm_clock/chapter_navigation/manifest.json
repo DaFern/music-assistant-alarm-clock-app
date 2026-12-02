@@ -1,0 +1,9 @@
+{
+  "review": "chapter-navigation-review-20261201",
+  "files": {
+    "helpers.py": "a7dbeb91a770d14b61a38b54d3504bbe48aa6fa9f89a5d1feeb6fd81120c5f7f",
+    "chapter_navigation.py": "4a95516a9593a8e603f8127284586dfb3027b312920cc1a67d7446b1a56b253d",
+    "controller.py": "d784d977feecd6d2b5f6a31a1891387cb40aa077714202cbaff98a62afdaba16",
+    "chapter_control.py": "e34621bf3a8121faac06f845dc97bad0a93e940ec028387dc2584f32c6a78b1d"
+  }
+}

@@ -5,6 +5,7 @@ on:
       - music_assistant_alarm_clock/**
       - tests/alexa_offset/**
       - tests/integration/**
+      - tests/chapter_navigation/**
       - tests/verify_queue_modes.py
       - .github/workflows/alexa-offset-recovery.yml
   workflow_dispatch:
@@ -41,7 +42,26 @@ jobs:
           assert callable(PlayerQueuesController.recover_alexa_flow)
           assert callable(verify_profile_identity) and callable(_select_profile)
           assert "remember_flow(" in inspect.getsource(audio)
+          assert callable(PlayerQueuesController.chapter_prepare)
+          assert callable(PlayerQueuesController.chapter_compare_and_seek)
           PY
+      - name: Run guarded chapter navigation and stale-session race tests
+        run: >-
+          docker run --rm --network none --entrypoint python
+          -v "$PWD:/workspace:ro" -w /workspace
+          ma-alexa-recovery-check -B -m unittest discover -s tests/chapter_navigation -p 'test*.py' -v
+      - name: Record built-image chapter source and dependency proof
+        run: |
+          docker image inspect --format '{{.Id}}' ma-alexa-recovery-check > chapter-image-id.txt
+          docker run --rm --network none --entrypoint python \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            ma-alexa-recovery-check -B tests/chapter_navigation/verify_installed.py > chapter-native-proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chapter-navigation-native-${{ matrix.runner }}
+          path: |
+            chapter-image-id.txt
+            chapter-native-proof.json
       - name: Run focused tests in the actual app runtime
         run: >-
           docker run --rm --entrypoint python -v "$PWD:/workspace:ro" -w /workspace

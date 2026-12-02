@@ -1,3 +1,36 @@
+# Music Assistant — 2.10.14-alarmclock.5
+
+Adds explicit voice chapter navigation for the matching Music Assistant Alexa
+skill: numbered, next and previous chapter within the actively playing audiobook.
+Normal music skip and existing alarm, Alexa recovery and Plex behaviour remain.
+This is an update to the **existing** `music_assistant_alarm_clock` add-on:
+same slug, options, private data paths and immutable base image; no new MA app.
+
+The build-time installer first checks the complete .4 controller and helper
+SHA-256s, validates all four reviewed chapter source files and compiles them,
+then installs them into the new image. A changed input fails the build rather
+than patching unknown code. There are no dependency changes or startup downloads.
+
+The new commands require queue-control scope, an authenticated principal and
+the existing player permissions. The server selects the chapter and binds a
+short-lived ticket to the current queue, item, audiobook, account and playback
+session. Under the normal playback lock, it compares again immediately before
+position mutation. Stale sessions and changed books cannot receive an old seek;
+duplicates cannot seek twice and uncertain outcomes are not blindly retried.
+The chapter path never skips to another book on a provider error.
+
+Matching Alexa handlers/model are required to expose chapter commands. Until
+those are deployed the new API is passive. Invocation remains **music assistant**;
+`custom actions`, bedtime questions, HA scripts, volumes and fade timing are
+unchanged. Existing progress is never copied or directly rewritten.
+
+Native amd64/arm64 image build, actual-runtime chapter race/installer tests and
+existing alarm/Alexa/Plex regressions must pass before activation. Back up first
+and update only when no alarm or listening is active: updating restarts MA.
+No HA Core restart is required. Keep the .4 image/build and backup for rollback.
+Offline tests/builds do not establish audible speech recognition, real seek
+propagation, chapter-end stopping or the bedtime music handoff.
+
 # Music Assistant — 2.10.14-alarmclock.4
 
 Pins the corrected companion to

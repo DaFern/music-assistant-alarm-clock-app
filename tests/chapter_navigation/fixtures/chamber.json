@@ -1,0 +1,13 @@
+{
+  "source": "Read-only music_assistant_chapters.get_chapters on 2026-12-01; excerpt",
+  "media_uri": "library://audiobook/3",
+  "duration": 34623.205397,
+  "chapters": [
+    {"position": 1, "name": "Opening Credits", "start": 0, "end": 62.582993},
+    {"position": 2, "name": "Chapter One - The Worst Birthday", "start": 62.582993, "end": 1109.040975},
+    {"position": 9, "name": "Chapter Eight - The Deathday Party", "start": 11901.014921, "end": 13732.514921},
+    {"position": 10, "name": "Chapter Nine - The Writing on the Wall", "start": 13732.514921, "end": 15741.680907},
+    {"position": 11, "name": "Chapter Ten - The Rogue Bludger", "start": 15741.680907, "end": 17798.069887},
+    {"position": 20, "name": "End Credits", "start": 33783.110816, "end": 34623.205397}
+  ]
+}
