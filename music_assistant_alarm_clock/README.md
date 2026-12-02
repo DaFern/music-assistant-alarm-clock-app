@@ -11,6 +11,19 @@ SHA-256s, validates all four reviewed chapter source files and compiles them,
 then installs them into the new image. A changed input fails the build rather
 than patching unknown code. There are no dependency changes or startup downloads.
 
+The chapter overlay was rebased onto the actual pinned .4 wrapper output:
+controller `121b8a5dccbf5e80ff6736e831a04451856ead77f9b5e56d9484b329de9fc797`,
+reconstructed from server `6beb203123a01337161d13262cccff91ba28fd38`,
+the unchanged Alexa installer and alarm templates at
+`9afed6a789f806eeb36e5a290145f85f77156993`. Both native CI builds
+independently reported that same .4 controller hash. The original cached review
+controller was older; it is not accepted by the installer.
+
+In particular, .4's stalled-playback recovery, fresh player-report watchdog,
+external command/volume protections and existing Alexa recovery remain intact.
+Regression tests compare the preserved methods to the actual .4 source and
+exercise fresh-report, gap, position-advance and new-session watchdog behaviour.
+
 The new commands require queue-control scope, an authenticated principal and
 the existing player permissions. The server selects the chapter and binds a
 short-lived ticket to the current queue, item, audiobook, account and playback

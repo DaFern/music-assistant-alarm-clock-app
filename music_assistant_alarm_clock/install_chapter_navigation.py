@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 ORIGINAL_SHA256 = {
-    "controller.py": "4b0bf2f196291ef4709e56d65d4f6e6c02811bd34750190f0e877282bf0ddee2",
+    "controller.py": "121b8a5dccbf5e80ff6736e831a04451856ead77f9b5e56d9484b329de9fc797",
     "helpers.py": "62dec275cb61873bc3062edfa3af16f8de491fac9c61cfea7b5144ffa4f953d9",
 }
 FILES = {"controller.py", "helpers.py", "chapter_control.py", "chapter_navigation.py"}
@@ -27,6 +27,8 @@ def install(package_root, overlay_root):
     manifest = json.loads((overlay_root / "manifest.json").read_text())
     if set(manifest.get("files", {})) != FILES:
         raise RuntimeError("Unexpected chapter overlay manifest")
+    if manifest.get("baseline") != ORIGINAL_SHA256:
+        raise RuntimeError("Chapter manifest baseline disagrees with the pinned input guard")
     for name, expected in ORIGINAL_SHA256.items():
         path = target / name
         if path.is_symlink() or not path.is_file() or digest(path.read_bytes()) != expected:

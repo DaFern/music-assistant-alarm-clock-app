@@ -1,9 +1,35 @@
 {
   "review": "chapter-navigation-review-20261201",
+  "baseline": {
+    "controller.py": "121b8a5dccbf5e80ff6736e831a04451856ead77f9b5e56d9484b329de9fc797",
+    "helpers.py": "62dec275cb61873bc3062edfa3af16f8de491fac9c61cfea7b5144ffa4f953d9"
+  },
+  "baseline_source": {
+    "server_revision": "6beb203123a01337161d13262cccff91ba28fd38",
+    "addon_dot4_revision": "59056e34c16fc69afd5ca2feaaea9670e8566d88",
+    "alarm_template_revision": "9afed6a789f806eeb36e5a290145f85f77156993",
+    "base_image": "sha256:2f4d49da3c8ec94093ce822fd7b6789367f26ae56e4432175d4e892a73200356"
+  },
+  "preserved_pause_body": "636fa6919cbd8608ebd914addefc41d9d8c6e77ea670ff3034c1e0aafb8b21e2",
+  "preserved_methods": {
+    "recover_alexa_flow": "c1dd53fe1c5b28143e34e7b7656be84a17176d2350cead2b3d1db591d44043ed",
+    "briefing_test_capabilities": "276ef4109b8c970e0fd46aa642e97734178e26826ab273371961200b6ad82b63",
+    "briefing_test_start": "4111e356a22a1e170f448e616e35fffa790b1511471e3dfb32a7e21aebacc3de",
+    "briefing_test_control": "b0b5ae0b7c8b3c2b90f7d305f6f2d3f0eeca22fb24efad548410b1db63c33c78",
+    "alarm_capabilities": "b8f86d672cfde8353be1f595081943e185834f9d896c48e10181ebc6f63400c5",
+    "alarm_start": "47704409a5ff584afba532b2811cc16b44d786f74b9cd3dfc0b721512efbf0bc",
+    "alarm_control": "126207f155a2be7920468507cd92e734a53b1f4f02353e87f1fe72e904566927",
+    "_alarm_recover": "edf039cad86aac22c3610ce85bd61894f38f40fc22b9fe78f6695396555072fb",
+    "_alarm_stalled": "6d6848dc9d58341047d57221e79ee2d67e8843b89e873ce70f3b525d29a0d9e1",
+    "_capture_alarm_external_command": "f50940b98a7b2bf0ec8738092084048cf694e5c366dd5f94ab04c23ad462dfdb",
+    "_confirm_alarm_external_command": "1ab5f3cb61b82e364efbd9fbcf3038a7df6a2a3440ed6e49df11b50bd5408105",
+    "_alarm_release": "b7c48c14d432fd31a531faf1d2d516fbff5cfdee539842c341ccd5d10c876d88",
+    "alarm_volume": "d527e49cff414f94047c01e574fff3f83600b3a0ca146d586e45f326b27d89d3"
+  },
   "files": {
     "helpers.py": "a7dbeb91a770d14b61a38b54d3504bbe48aa6fa9f89a5d1feeb6fd81120c5f7f",
     "chapter_navigation.py": "4a95516a9593a8e603f8127284586dfb3027b312920cc1a67d7446b1a56b253d",
-    "controller.py": "d784d977feecd6d2b5f6a31a1891387cb40aa077714202cbaff98a62afdaba16",
+    "controller.py": "785e49899d951053025e61f8a1cc9d51e2252ce95c2bfb6b2f5468e1b58841ff",
     "chapter_control.py": "e34621bf3a8121faac06f845dc97bad0a93e940ec028387dc2584f32c6a78b1d"
   }
 }

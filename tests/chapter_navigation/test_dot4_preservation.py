@@ -1,0 +1,105 @@
+"""Keep the actual pinned .4 alarm/watchdog/Alexa fixes across the rebase."""
+
+import ast
+import hashlib
+import inspect
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+import unittest
+
+from music_assistant.controllers.player_queues.controller import PlayerQueuesController
+from music_assistant_models.enums import PlaybackState
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class PreservedDot4Tests(unittest.TestCase):
+    def test_pinned_dot4_alarm_and_recovery_methods_unchanged(self):
+        manifest = json.loads((
+            ROOT / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
+        for name, expected in manifest["preserved_methods"].items():
+            with self.subTest(method=name):
+                method = inspect.unwrap(getattr(PlayerQueuesController, name))
+                source = inspect.getsource(method)
+                node = ast.parse("class Installed:\n" + source).body[0].body[0]
+                actual = hashlib.sha256(ast.dump(
+                    node, include_attributes=False).encode()).hexdigest()
+                self.assertEqual(actual, expected)
+
+    def test_pause_keeps_pinned_body_and_adds_only_playback_lock(self):
+        manifest = json.loads((
+            ROOT / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
+        source = inspect.getsource(inspect.unwrap(PlayerQueuesController.pause))
+        node = ast.parse("class Installed:\n" + source).body[0].body[0]
+        actual = hashlib.sha256(ast.dump(
+            ast.Module(body=node.body, type_ignores=[]), include_attributes=False).encode()).hexdigest()
+        self.assertEqual(actual, manifest["preserved_pause_body"])
+        self.assertEqual(len(node.decorator_list), 2)
+        self.assertEqual(ast.dump(node.decorator_list[-1], include_attributes=False),
+                         ast.dump(ast.Name(id="handle_play_action", ctx=ast.Load()),
+                                  include_attributes=False))
+
+    def fixture(self):
+        clock = [0.0]
+        segment = {}
+        mixer = NS(alarm_segments={("q", "run"): segment}, clock=lambda: clock[0])
+        queue = NS(state=PlaybackState.PLAYING, elapsed_time=0,
+                   elapsed_time_last_updated=100_000)
+        player = NS(state=NS(
+            available=True, playback_state=PlaybackState.PLAYING,
+            elapsed_time=0, elapsed_time_last_updated=100_000))
+        data = NS(queue=queue, session_id="session")
+        host = NS(_queue_data={"q": data}, mass=NS(
+            streams=NS(audio=NS(briefings=mixer)),
+            players=NS(get_player=lambda _: player)))
+        check = lambda: PlayerQueuesController._alarm_stalled(host, "q", "run")
+        return clock, segment, data, player, check
+
+    def test_queue_clock_refresh_cannot_authorize_stall_recovery(self):
+        clock, _, data, _, check = self.fixture()
+        self.assertFalse(check())
+        for tick in (10, 20, 30, 40):
+            clock[0] = tick
+            data.queue.elapsed_time_last_updated += 10
+            self.assertFalse(check())
+
+    def test_repeated_fresh_player_zero_reports_allow_stall_after_30_seconds(self):
+        clock, _, _, player, check = self.fixture()
+        self.assertFalse(check())
+        clock[0] = 10
+        player.state.elapsed_time_last_updated += 10
+        self.assertFalse(check())
+        clock[0] = 30
+        player.state.elapsed_time_last_updated += 20
+        self.assertTrue(check())
+
+    def test_new_playback_session_resets_watchdog(self):
+        clock, _, data, player, check = self.fixture()
+        check()
+        clock[0] = 10
+        player.state.elapsed_time_last_updated += 10
+        check()
+        clock[0] = 30
+        data.session_id = "new-session"
+        player.state.elapsed_time_last_updated += 20
+        self.assertFalse(check())
+
+    def test_gap_in_player_reports_does_not_prove_continuous_stall(self):
+        clock, _, _, player, check = self.fixture()
+        check()
+        clock[0] = 10
+        player.state.elapsed_time_last_updated += 10
+        check()
+        clock[0] = 40
+        player.state.elapsed_time_last_updated += 30
+        self.assertFalse(check())
+
+    def test_advancing_position_clears_zero_watch(self):
+        clock, segment, data, player, check = self.fixture()
+        check()
+        clock[0] = 30
+        data.queue.elapsed_time = 1
+        player.state.elapsed_time = 1
+        self.assertFalse(check())
+        self.assertNotIn("zero_progress", segment)

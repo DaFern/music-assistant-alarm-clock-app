@@ -29,8 +29,11 @@ class InstallerTests(unittest.TestCase):
         for name, data in self.original.items():
             (self.target / name).write_bytes(data)
         self.files = {name: ("# new " + name + "\n").encode() for name in INSTALLER.FILES}
-        self.manifest = {"files": {name: hashlib.sha256(raw).hexdigest()
-                                   for name, raw in self.files.items()}}
+        self.manifest = {
+            "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in self.files.items()},
+            "baseline": {name: hashlib.sha256(raw).hexdigest()
+                         for name, raw in self.original.items()},
+        }
         for name, raw in self.files.items():
             (self.overlay / name).write_bytes(raw)
         self.save_manifest()
@@ -84,6 +87,13 @@ class InstallerTests(unittest.TestCase):
         self.manifest["files"]["../outside.py"] = "0" * 64
         self.save_manifest()
         with self.assertRaises(RuntimeError):
+            INSTALLER.install(self.package, self.overlay)
+        self.assert_originals_intact()
+
+    def test_manifest_cannot_disagree_with_pinned_original_guard(self):
+        self.manifest["baseline"]["controller.py"] = "0" * 64
+        self.save_manifest()
+        with self.assertRaisesRegex(RuntimeError, "baseline disagrees"):
             INSTALLER.install(self.package, self.overlay)
         self.assert_originals_intact()
 

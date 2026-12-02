@@ -12,7 +12,8 @@ from music_assistant.controllers.player_queues.controller import PlayerQueuesCon
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    expected = json.loads((root / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())["files"]
+    manifest = json.loads((root / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
+    expected = manifest["files"]
     package = Path(inspect.getfile(PlayerQueuesController)).parent
     actual = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in expected}
     if actual != expected:
@@ -23,7 +24,9 @@ def main():
     assert callable(PlayerQueuesController.chapter_prepare)
     assert callable(PlayerQueuesController.chapter_compare_and_seek)
     print(json.dumps({"evidence": "isolated built image, not live HA container",
-                      "python": sys.version, "files": actual, "dependencies": versions},
+                      "python": sys.version, "files": actual, "dependencies": versions,
+                      "guarded_baseline": manifest["baseline"],
+                      "baseline_source": manifest["baseline_source"]},
                      indent=2, sort_keys=True))
 
 

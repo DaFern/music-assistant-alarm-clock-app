@@ -9,9 +9,18 @@ from music_assistant.controllers.player_queues.controller import PlayerQueuesCon
 import music_assistant.controllers.streams.audio as audio
 
 
-def methods(source):
+def methods(source, *, chapter_pause_lock=False):
     tree = ast.parse(source)
     host = next(node for node in tree.body if isinstance(node, ast.ClassDef))
+    if chapter_pause_lock:
+        # Chapter CAS serializes Pause with the same playback lock. Allow only
+        # this exact new decorator; keep the pinned Pause body and all other
+        # alarm/control ASTs under the original strict comparison.
+        pause = next(node for node in host.body if isinstance(node, ast.AsyncFunctionDef)
+                     and node.name == "pause")
+        assert not any(isinstance(node, ast.Name) and node.id == "handle_play_action"
+                       for node in pause.decorator_list)
+        pause.decorator_list.append(ast.Name(id="handle_play_action", ctx=ast.Load()))
     return {node.name: ast.dump(node, include_attributes=False)
             for node in host.body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -27,7 +36,8 @@ for name, body in expected.items():
     assert installed.get(name) == body, f"Installed method differs: {name}"
 builder = runpy.run_path(str(root / "build_patch.py"))
 fixture = (alarm_project / "tests/fixtures/pinned_queue_controls.py.txt").read_text()
-controls = methods("class Host:\n" + builder["external_command_hooks"](fixture))
+controls = methods("class Host:\n" + builder["external_command_hooks"](fixture),
+                   chapter_pause_lock=True)
 for name, body in controls.items():
     assert installed.get(name) == body, f"Installed queue control differs: {name}"
 assert callable(PlayerQueuesController.recover_alexa_flow)
