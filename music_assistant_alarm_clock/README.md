@@ -1,3 +1,50 @@
+# Music Assistant — 2.10.14-alarmclock.6
+
+Restores missing chapter metadata when a sparse audiobook object is queued
+from the MA UI. This updates the existing app only; publication/build results
+do not by themselves establish activation or live UI acceptance.
+
+The Office browser snapshot showed a playing audiobook queue whose current
+item and listed item both lacked `metadata.chapters`. A fresh full-library
+lookup still returned all 20 entries. The installed frontend already supports
+clickable chapters in Now Playing; it needs those chapters on the queue item.
+
+The existing resolver accepts sparse UI audiobook objects without retrieving
+their full chapter metadata. This adds one metadata-only lookup before
+the existing audiobook resume calculation. It copies chapters only from the
+exact same audiobook URI into detached item/metadata copies, without adopting
+the fetched item's bookmark, account, provider identity or other metadata.
+Already populated books and normal music paths are unchanged. Missing provider
+metadata leaves ordinary book playback working; explicit unavailable chapter
+selection still fails instead of playing a different part or another book.
+Provider exception text is not logged, and request cancellation propagates.
+
+The build-time installer checks the original resolver's complete source hash,
+requires both edit anchors exactly once, and verifies the resulting resolver
+and new helper hashes before writing any candidate. The four existing `.5`
+chapter modules remain byte-for-byte unchanged. No frontend, dependency, base
+image, app slug, options, Alexa skill, bedtime script or data migration changes.
+
+Local checks on Python 3.14.10 / music-assistant-models 1.1.205:
+
+- Unmodified `.5` resolver: the sparse-UI queue-metadata regression failed as
+  expected; the patched resolver passed.
+- Chapter/metadata/installer/race/preservation: 93 tests passed, including 16 new
+  audiobook metadata cases and four additional installer-guard cases.
+- Alexa: 26 passed; integration/Plex/recovery: seven passed.
+- Alarm: 400 run, five skipped, no failures. Total: 526 run, five skipped.
+- Strict alarm template parity, all six installed-source hashes, focused Ruff
+  checks and `git diff --check` passed.
+
+These were isolated cached-source tests with mocked I/O, not a built image or
+live HA playback test. In particular, local aiohttp is 3.14.3 rather than the
+previous CI image's 3.14.4. Fresh native amd64/arm64 build/proof checks remain
+required before activation. The fix hydrates newly enqueued books, not already
+persisted chapterless queue items. Updating restarts MA and interrupts audio;
+back up the existing app first. Requeueing or playback tests require approval.
+This does not establish the cause or repair of the separate Alexa command
+failure, spoken recognition, seek audibility or bedtime handoff.
+
 # Music Assistant — 2.10.14-alarmclock.5
 
 Adds explicit voice chapter navigation for the matching Music Assistant Alexa

@@ -1,6 +1,6 @@
 """Install reviewed chapter control while BUILDING the existing add-on image.
 
-The complete .4 controller/helper must match before any output is written.
+The complete .4 controller/helper and pinned resolver must match before any writes.
 No installer runs at container startup; private data and dependencies are untouched.
 """
 
@@ -12,12 +12,42 @@ from pathlib import Path
 ORIGINAL_SHA256 = {
     "controller.py": "121b8a5dccbf5e80ff6736e831a04451856ead77f9b5e56d9484b329de9fc797",
     "helpers.py": "62dec275cb61873bc3062edfa3af16f8de491fac9c61cfea7b5144ffa4f953d9",
+    "media_resolver.py": "5996689a84e0df534e51eeabfdedc1b415dbbd843f425120df3fab9ad22e0192",
 }
-FILES = {"controller.py", "helpers.py", "chapter_control.py", "chapter_navigation.py"}
+FILES = {
+    "controller.py", "helpers.py", "chapter_control.py", "chapter_navigation.py",
+    "media_resolver.py", "audiobook_metadata.py",
+}
+RESOLVER_REPLACEMENTS = (
+    (
+        "from music_assistant.controllers.player_queues.helpers import sort_tracks\n",
+        "from music_assistant.controllers.player_queues.audiobook_metadata import "
+        "hydrate_audiobook_chapters\n"
+        "from music_assistant.controllers.player_queues.helpers import sort_tracks\n",
+    ),
+    (
+        '            media_item = cast("Audiobook", media_item)\n'
+        "            # the resume point set below already starts a finished book over\n",
+        '            media_item = cast("Audiobook", media_item)\n'
+        "            media_item = await hydrate_audiobook_chapters("
+        "self.mass, media_item, self.logger)\n"
+        "            # the resume point set below already starts a finished book over\n",
+    ),
+)
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def resolver_candidate(raw):
+    """Apply only two unique edits to the separately hash-guarded resolver."""
+    text = raw.decode("utf-8")
+    for old, new in RESOLVER_REPLACEMENTS:
+        if text.count(old) != 1:
+            raise RuntimeError("Pinned audiobook resolver anchor changed")
+        text = text.replace(old, new, 1)
+    return text.encode("utf-8")
 
 
 def install(package_root, overlay_root):
@@ -38,10 +68,13 @@ def install(package_root, overlay_root):
             raise RuntimeError("Chapter modules already exist; refusing to overwrite")
     candidates = {}
     for name, expected in manifest["files"].items():
-        path = overlay_root / name
-        if path.is_symlink() or not path.is_file():
-            raise RuntimeError("Missing or linked chapter candidate")
-        raw = path.read_bytes()
+        if name == "media_resolver.py":
+            raw = resolver_candidate((target / name).read_bytes())
+        else:
+            path = overlay_root / name
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError("Missing or linked chapter candidate")
+            raw = path.read_bytes()
         if digest(raw) != expected:
             raise RuntimeError(f"Chapter candidate {name} hash changed")
         compile(raw, name, "exec", dont_inherit=True)

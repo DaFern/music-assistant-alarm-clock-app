@@ -25,17 +25,31 @@ class InstallerTests(unittest.TestCase):
         self.target.mkdir(parents=True)
         self.overlay = self.root / "overlay"
         self.overlay.mkdir()
-        self.original = {"controller.py": b"# old controller\n", "helpers.py": b"# old helpers\n"}
+        self.original = {
+            "controller.py": b"# old controller\n",
+            "helpers.py": b"# old helpers\n",
+            "media_resolver.py": (
+                INSTALLER.RESOLVER_REPLACEMENTS[0][0]
+                + "class Resolver:\n"
+                + "    async def resolve(self, media_item):\n"
+                + "        if True:\n"
+                + INSTALLER.RESOLVER_REPLACEMENTS[1][0]
+                + "            return media_item\n"
+            ).encode(),
+        }
         for name, data in self.original.items():
             (self.target / name).write_bytes(data)
         self.files = {name: ("# new " + name + "\n").encode() for name in INSTALLER.FILES}
+        self.files["media_resolver.py"] = INSTALLER.resolver_candidate(
+            self.original["media_resolver.py"])
         self.manifest = {
             "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in self.files.items()},
             "baseline": {name: hashlib.sha256(raw).hexdigest()
                          for name, raw in self.original.items()},
         }
         for name, raw in self.files.items():
-            (self.overlay / name).write_bytes(raw)
+            if name != "media_resolver.py":
+                (self.overlay / name).write_bytes(raw)
         self.save_manifest()
         guard = patch.object(INSTALLER, "ORIGINAL_SHA256", {
             name: hashlib.sha256(raw).hexdigest() for name, raw in self.original.items()})
@@ -106,6 +120,36 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             INSTALLER.install(self.package, self.overlay)
         self.assertEqual(other.read_bytes(), self.original["controller.py"])
+
+    def test_changed_resolver_fails_before_any_writes(self):
+        (self.target / "media_resolver.py").write_bytes(b"# unknown resolver\n")
+        with self.assertRaisesRegex(RuntimeError, "media_resolver.py changed"):
+            INSTALLER.install(self.package, self.overlay)
+        for name in ("controller.py", "helpers.py"):
+            self.assertEqual((self.target / name).read_bytes(), self.original[name])
+        self.assertFalse((self.target / "audiobook_metadata.py").exists())
+
+    def test_resolver_output_hash_is_checked_before_any_writes(self):
+        self.manifest["files"]["media_resolver.py"] = "0" * 64
+        self.save_manifest()
+        with self.assertRaisesRegex(RuntimeError, "candidate media_resolver.py hash changed"):
+            INSTALLER.install(self.package, self.overlay)
+        self.assert_originals_intact()
+
+    def test_resolver_patch_requires_each_anchor_exactly_once(self):
+        for old, _ in INSTALLER.RESOLVER_REPLACEMENTS:
+            for raw in (
+                self.original["media_resolver.py"].replace(old.encode(), b""),
+                self.original["media_resolver.py"] + old.encode(),
+            ):
+                with self.subTest(anchor=old, raw=raw), self.assertRaises(RuntimeError):
+                    INSTALLER.resolver_candidate(raw)
+
+    def test_changed_metadata_helper_fails_before_any_writes(self):
+        (self.overlay / "audiobook_metadata.py").write_bytes(b"# unknown helper\n")
+        with self.assertRaisesRegex(RuntimeError, "candidate audiobook_metadata.py hash changed"):
+            INSTALLER.install(self.package, self.overlay)
+        self.assert_originals_intact()
 
 
 if __name__ == "__main__":

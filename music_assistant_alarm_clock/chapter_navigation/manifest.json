@@ -2,7 +2,8 @@
   "review": "chapter-navigation-review-20261201",
   "baseline": {
     "controller.py": "121b8a5dccbf5e80ff6736e831a04451856ead77f9b5e56d9484b329de9fc797",
-    "helpers.py": "62dec275cb61873bc3062edfa3af16f8de491fac9c61cfea7b5144ffa4f953d9"
+    "helpers.py": "62dec275cb61873bc3062edfa3af16f8de491fac9c61cfea7b5144ffa4f953d9",
+    "media_resolver.py": "5996689a84e0df534e51eeabfdedc1b415dbbd843f425120df3fab9ad22e0192"
   },
   "baseline_source": {
     "server_revision": "6beb203123a01337161d13262cccff91ba28fd38",
@@ -30,6 +31,8 @@
     "helpers.py": "a7dbeb91a770d14b61a38b54d3504bbe48aa6fa9f89a5d1feeb6fd81120c5f7f",
     "chapter_navigation.py": "4a95516a9593a8e603f8127284586dfb3027b312920cc1a67d7446b1a56b253d",
     "controller.py": "785e49899d951053025e61f8a1cc9d51e2252ce95c2bfb6b2f5468e1b58841ff",
-    "chapter_control.py": "e34621bf3a8121faac06f845dc97bad0a93e940ec028387dc2584f32c6a78b1d"
+    "chapter_control.py": "e34621bf3a8121faac06f845dc97bad0a93e940ec028387dc2584f32c6a78b1d",
+    "media_resolver.py": "5ccce3ce37a644ee665ff3c96a049f1669a5eeaac09a64a4effe75cd72c96687",
+    "audiobook_metadata.py": "86f1a15d320ca71884b1df7ea27bd9fb82cc82f866ab67968047c1617c5552d9"
   }
 }
