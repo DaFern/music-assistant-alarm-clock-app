@@ -1,0 +1,23 @@
+{
+  "component": "addon",
+  "roots": 1,
+  "before": {
+    "providers/alexa/__init__.py": "31536c9d16ed97755ece5ddebc84c924902695a34c9eb86ad10b37770cf10b82",
+    "controllers/player_queues/playback_tracker.py": "a94421852914ae82c055bc2924ae5f0ae004388842ebfdbeb9f6ff2d81b1b837"
+  },
+  "after": {
+    "providers/alexa/__init__.py": "1f96f50a8f1b7b1e07121c466dd12552186fab54aca6bac12a6b1eec6ac64abd",
+    "controllers/player_queues/playback_tracker.py": "001f7b9eea4c547e792f7add12e198959223c73ed7eed04ac1a04fc69193ea76",
+    "providers/alexa/echo_state.py": "9e917a23be12ef48821895b9f04acf6a969c36ec02f0708be33d6e0972fb3e2f"
+  },
+  "preserve": {
+    "controllers/player_queues/alexa_recovery_timeline.py": "2edf730f62096922a8275c29f139499a82ded025b07cfa64bab06be7ba8a6b4d",
+    "controllers/player_queues/audiobook_metadata.py": "86f1a15d320ca71884b1df7ea27bd9fb82cc82f866ab67968047c1617c5552d9",
+    "controllers/player_queues/chapter_control.py": "e34621bf3a8121faac06f845dc97bad0a93e940ec028387dc2584f32c6a78b1d",
+    "controllers/player_queues/chapter_navigation.py": "4a95516a9593a8e603f8127284586dfb3027b312920cc1a67d7446b1a56b253d",
+    "controllers/player_queues/controller.py": "785e49899d951053025e61f8a1cc9d51e2252ce95c2bfb6b2f5468e1b58841ff",
+    "controllers/player_queues/helpers.py": "a7dbeb91a770d14b61a38b54d3504bbe48aa6fa9f89a5d1feeb6fd81120c5f7f",
+    "controllers/player_queues/media_resolver.py": "5ccce3ce37a644ee665ff3c96a049f1669a5eeaac09a64a4effe75cd72c96687",
+    "controllers/streams/audio.py": "4afc1d8f3965dd613de599ae1f1748700395e374a9a2714bff7b4f4bf0097dbb"
+  }
+}

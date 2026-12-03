@@ -117,6 +117,11 @@ class InstalledCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                         and node.name == "_get_flow_queue_stream_index")
         actual = ast.parse("class Host:\n" + inspect.getsource(
             PlayerQueuesController._get_flow_queue_stream_index)).body[0].body[0]
+        guard = ast.parse('if not (player.state.playback_state == PlaybackState.PLAYING or ('
+                          'player.state.playback_state == PlaybackState.PAUSED and '
+                          'getattr(player, "echo_paused_position_reliable", False))): pass').body[0].test
+        self.assertEqual(ast.dump(actual.body[-2].test), ast.dump(guard))
+        actual.body[-2].test = expected.body[-2].test
         self.assertEqual(ast.dump(actual, include_attributes=False),
                          ast.dump(expected, include_attributes=False))
 
