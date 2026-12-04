@@ -366,3 +366,7 @@ running state; leave stable's pre-existing state and both data sets intact.
 
 Stop before all live actions until explicitly confirmed. Provider migration,
 Charlotte's audiobook setup, HA deployment and cutover remain separate work.
+
+## Autoplay source filters
+
+Optional filters are configured in **Settings → System → Player Queues → Autoplay**. Select account usernames, music sources to exclude or schedule, dates, timezone and seasonal spacing. Defaults are unchanged. The selected music sources are used directly; no playlists are needed. See the [configuration guide](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/f6b0cce7f3e0288f96f34164c5739f691f0d5aa8/docs/autoplay-source-filters.md).

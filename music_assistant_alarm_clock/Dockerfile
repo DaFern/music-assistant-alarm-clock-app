@@ -11,3 +11,6 @@ RUN python -B /tmp/install_chapter_navigation.py && rm -r /tmp/chapter_navigatio
 COPY install_verified_stop.py /tmp/install_verified_stop.py
 COPY verified_stop /tmp/verified_stop
 RUN python -B /tmp/install_verified_stop.py && rm -r /tmp/verified_stop /tmp/install_verified_stop.py
+COPY install_autoplay_source_filters.py /tmp/install_autoplay_source_filters.py
+COPY autoplay_source_overlay /tmp/autoplay_source_overlay
+RUN python -B /tmp/install_autoplay_source_filters.py && rm -r /tmp/install_autoplay_source_filters.py /tmp/autoplay_source_overlay
