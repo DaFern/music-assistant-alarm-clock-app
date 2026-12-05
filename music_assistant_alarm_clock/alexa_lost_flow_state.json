@@ -1,0 +1,64 @@
+{
+  "controllers/player_queues/controller.py": [
+    [
+      "                return\n            await self.resume(queue_id, fade_in=False)\n\n",
+      "                return\n            player = self.mass.players.get_player(queue_id)\n            try:\n                await self.resume(queue_id, fade_in=False)\n            finally:\n                # Alexa acknowledges the voice command before it requests the audio.\n                # Check after releasing the player lock; other commands must not wait.\n                if player is not None and player.provider.domain == \"alexa\":\n                    data = self.queue_data_or_none(queue_id)\n                    if data is not None and (candidate := data.session_id) is not None:\n                        self.mass.create_task(\n                            self._verify_alexa_flow_restart(queue_id, session_id, candidate, player),\n                            task_id=f\"verify_alexa_flow_restart_{queue_id}_{candidate}\",\n                        )\n\n    async def _verify_alexa_flow_restart(\n        self, queue_id: str, lost_session: str, candidate: str, player: Player\n    ) -> None:\n        \"\"\"Clear a failed same-queue Echo restart without sending another Alexa command.\"\"\"\n        await asyncio.sleep(45)\n        async with self.mass.players.get_group_and_player_lock(queue_id):\n            data = self.queue_data_or_none(queue_id)\n            if (\n                data is None\n                or data.session_id != candidate\n                or self.mass.players.get_player(queue_id) is not player\n                or not data.queue.active\n                or data.queue.ended\n                or data.queue.state != PlaybackState.PLAYING\n                or player.state.active_source not in (queue_id, None)\n                or player.state.active_group\n                or player.state.synced_to\n                or (candidate != lost_session and data.flow_audio_written_session == candidate)\n            ):\n                return\n            from music_assistant.providers.alexa import AlexaPlayer  # noqa: PLC0415\n\n            if not isinstance(player, AlexaPlayer) or not player.clear_unconfirmed_flow(candidate, lost_session):\n                return\n            self._end_session(data, candidate)\n            self.logger.warning(\"Alexa replacement flow never started for %s\", data.queue.display_name)\n\n"
+    ],
+    [
+      "            queue_data.flow_mode_stream_log = []\n            queue_data.flow_buffer_completed = None\n",
+      "            queue_data.flow_mode_stream_log = []\n            queue_data.flow_audio_written_session = None\n            queue_data.flow_buffer_completed = None\n"
+    ]
+  ],
+  "controllers/player_queues/state.py": [
+    [
+      "    flow_mode_stream_log: list[PlayLogEntry] = field(default_factory=list)\n    # queue_item_id most recently handed to the player as the next item\n",
+      "    flow_mode_stream_log: list[PlayLogEntry] = field(default_factory=list)\n    flow_audio_written_session: str | None = None\n    # queue_item_id most recently handed to the player as the next item\n"
+    ]
+  ],
+  "controllers/streams/controller.py": [
+    [
+      "                        await write(chunk)\n                        if not enable_icy:\n",
+      "                        await write(chunk)\n                        if chunk and queue_data.session_id == session_id:\n                            queue_data.flow_audio_written_session = session_id\n                        if not enable_icy:\n"
+    ]
+  ],
+  "providers/alexa/__init__.py": [
+    [
+      "from typing import TYPE_CHECKING, Any, cast\n\n",
+      "from typing import TYPE_CHECKING, Any, cast\nfrom urllib.parse import unquote, urlsplit\n\n"
+    ],
+    [
+      "\n    def on_player_media_updated(self) -> None:\n",
+      "\n    def clear_unconfirmed_flow(self, session_id: str, lost_session: str) -> bool:\n        \"\"\"Withdraw an optimistic Playing state only for the exact failed flow.\"\"\"\n        path = unquote(urlsplit(self._last_stream_url or \"\").path).strip(\"/\").split(\"/\")\n        if (\n            len(path) != 5 or path[0] != \"flow\" or path[1] not in (session_id, lost_session)\n            or self.state.playback_state != PlaybackState.PLAYING\n        ):\n            return False\n        self._last_stream_url = None\n        self._attr_current_media = None\n        self._attr_elapsed_time_last_updated = time.time()\n        self._attr_playback_state = PlaybackState.IDLE\n        self.update_state()\n        return True\n\n    def on_player_media_updated(self) -> None:\n"
+    ]
+  ],
+  "controllers/player_queues/playback_tracker.py": [
+    [
+      ")\nfrom music_assistant.controllers.player_queues.base import _PlayerQueuesBase\n",
+      ")\nfrom music_assistant.controllers.player_queues.audiobook_flow_anchor import AudiobookFlowEntry\nfrom music_assistant.controllers.player_queues.base import _PlayerQueuesBase\n"
+    ],
+    [
+      "        elapsed_time_queue_total = player.state.corrected_elapsed_time or 0\n        if queue.current_index is None and not queue_data.flow_mode_stream_log:\n            return queue.current_index, queue.elapsed_time\n",
+      "        elapsed_time_queue_total = player.state.corrected_elapsed_time or 0\n        if not queue_data.flow_mode_stream_log and (\n            queue.current_index is None\n            or (queue.current_item and queue.current_item.media_type == MediaType.AUDIOBOOK)\n        ):\n            # Do not replace the seek anchor with zero while a flow producer is starting.\n            return queue.current_index, queue.elapsed_time\n"
+    ],
+    [
+      "                queue_item = self.get_item(queue.queue_id, queue_index)\n                if queue_item and queue_item.streamdetails:\n                    track_sec_skipped = queue_item.streamdetails.seek_position\n",
+      "                queue_item = self.get_item(queue.queue_id, queue_index)\n                if isinstance(play_log_entry, AudiobookFlowEntry):\n                    # The item is shared with subsequent loads. Use this producer's offset.\n                    track_sec_skipped = play_log_entry.media_start\n                elif queue_item and queue_item.streamdetails:\n                    track_sec_skipped = queue_item.streamdetails.seek_position\n"
+    ]
+  ],
+  "controllers/streams/audio.py": [
+    [
+      ")\nfrom music_assistant.controllers.streams.audio_analysis import (\n",
+      ")\nfrom music_assistant.controllers.player_queues.audiobook_flow_anchor import AudiobookFlowEntry\nfrom music_assistant.controllers.streams.audio_analysis import (\n"
+    ],
+    [
+      "                # append to play log so the queue controller can work out which track is playing\n                play_log_entry = PlayLogEntry(queue_track.queue_item_id)\n                flow_log.append(play_log_entry)\n",
+      "                # append to play log so the queue controller can work out which track is playing\n                play_log_entry: PlayLogEntry\n                if queue_track.media_type == MediaType.AUDIOBOOK:\n                    play_log_entry = AudiobookFlowEntry(\n                        queue_track.queue_item_id, media_start=int(raw_seek_position)\n                    )\n                else:\n                    play_log_entry = PlayLogEntry(queue_track.queue_item_id)\n                flow_log.append(play_log_entry)\n"
+    ]
+  ],
+  "controllers/player_queues/audiobook_flow_anchor.py": [
+    [
+      null,
+      "\"\"\"Per-stream audiobook position anchor for the legacy flow play log.\"\"\"\n\nfrom dataclasses import dataclass\n\nfrom music_assistant_models.player_queue import PlayLogEntry\n\n\n@dataclass\nclass AudiobookFlowEntry(PlayLogEntry):\n    \"\"\"Log entry with the absolute media position passed to the audio producer.\"\"\"\n\n    media_start: float = 0.0\n"
+    ]
+  ]
+}

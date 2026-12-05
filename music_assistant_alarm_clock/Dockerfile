@@ -14,3 +14,5 @@ RUN python -B /tmp/install_verified_stop.py && rm -r /tmp/verified_stop /tmp/ins
 COPY install_autoplay_source_filters.py /tmp/install_autoplay_source_filters.py
 COPY autoplay_source_overlay /tmp/autoplay_source_overlay
 RUN python -B /tmp/install_autoplay_source_filters.py && rm -r /tmp/install_autoplay_source_filters.py /tmp/autoplay_source_overlay
+COPY install_alexa_lost_flow_state.py alexa_lost_flow_state.json /tmp/
+RUN python -B /tmp/install_alexa_lost_flow_state.py && rm /tmp/install_alexa_lost_flow_state.py /tmp/alexa_lost_flow_state.json
