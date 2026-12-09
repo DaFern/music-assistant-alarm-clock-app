@@ -1,3 +1,34 @@
+# Music Assistant — 2.10.14-alarmclock.12
+
+Fixes overlapping Plex Connect startup/teardown that could produce occupied-port
+errors and repeated aiohttp listener-cleanup failures. Provider loads are now
+serialized per instance, not globally. Plex Connect coordinates listener setup,
+keeps saved ports when available, cleans up failed/cancelled startup, makes
+repeated shutdown safe and cancels stale registration before listener teardown.
+
+The exact reviewed server changes to `mass.py` and the two Plex Connect modules
+are applied as a final build step with complete input/output hashes and syntax
+checks before any writes. No credentials, player identities, account selection,
+queue behaviour, discovery protocol or database schema changes. The immutable
+base and every `.11` catalogue/Alexa/chapter/seasonal/alarm overlay are retained.
+Regression cases copied exactly from the server commit run through the existing
+native amd64/arm64 integration-test step; workflow policy remains unchanged.
+
+Server source: `be4c14135db6655c264aa10819d3cf01479e34f4`. The broader server
+selection passed 1,682 tests; the final lifecycle suite passed 20 network-blocked
+cases. Full pre-commit added no diagnostics beyond the unchanged baseline
+(137 typing errors and 44 method-order warnings). Reconstructed `.12` passed
+25 lifecycle/installer, 24 catalogue, 93 chapter, 26 Alexa, six replay and seven
+other integration checks, plus 451 alarm checks with five historical skips.
+Both new suites also passed through the existing integration discovery step.
+All test I/O was mocked/network-blocked; strict alarm-template parity passed.
+The reconstructed source differed from `.11` in exactly the three patched modules.
+
+Native CI must pass before activation. Back up the existing app first; installing
+restarts **Music Assistant only** and interrupts listening/alarms, not HA Core.
+Build/source tests do not establish physical Plexamp acceptance. No forced sync,
+playback, re-linking or settings change is included.
+
 # Music Assistant — 2.10.14-alarmclock.11
 
 Backports account-scoped catalogue reconciliation from server commit
