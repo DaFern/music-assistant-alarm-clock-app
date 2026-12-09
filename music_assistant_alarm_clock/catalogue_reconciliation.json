@@ -1,0 +1,68 @@
+{
+  "source_commit": "815c3b04d10b86afa3d3cb9eba3e87c2d806df9d",
+  "base_commit": "6beb203123a01337161d13262cccff91ba28fd38",
+  "files": {
+    "models/music_provider.py": {
+      "before": "2713c6efc87d03ab40cf1606e9b6ee236e9063fb8e2dd28a1ac078e356ef09cf",
+      "after": "610b149299a589ed2c73564242171c84db98fd3b4e198faa775733d098621954",
+      "edits": [
+        [
+          "    async def _run_library_sync(self, media_type: MediaType) -> None:  # noqa: PLR0915\n",
+          "    async def _run_library_sync(self, media_type: MediaType) -> None:\n"
+        ],
+        [
+          "        prev_library_items: list[int] | None\n        if media_type in sync_state.incomplete_media_types:\n",
+          "        if media_type in sync_state.incomplete_media_types:\n"
+        ],
+        [
+          "        elif self.library_sync_deletions_enabled():\n            if prev_library_items := await self.mass.cache.get(\n                key=media_type.value,\n                provider=self.instance_id,\n                category=CACHE_CATEGORY_PREV_LIBRARY_IDS,\n            ):\n",
+          "        elif self.library_sync_deletions_enabled():\n            if not self.has_authoritative_library_snapshot(media_type) and (\n                prev_library_items := await self.mass.cache.get(\n                    key=media_type.value,\n                    provider=self.instance_id,\n                    category=CACHE_CATEGORY_PREV_LIBRARY_IDS,\n                )\n            ):\n"
+        ],
+        [
+          "        stale_mappings: list[tuple[int, str]] = []\n",
+          "        authoritative_snapshot = self.has_authoritative_library_snapshot(media_type)\n        stale_mappings: list[tuple[int, str]] = []\n"
+        ],
+        [
+          "            if row[\"item_id\"] not in cur_db_ids:\n",
+          "            if not authoritative_snapshot and row[\"item_id\"] not in cur_db_ids:\n"
+        ],
+        [
+          "        if orphaned_db_ids := {db_id for db_id, _ in stale_mappings} - kept_db_ids:\n",
+          "        if orphaned_db_ids := ({db_id for db_id, _ in stale_mappings} & cur_db_ids) - kept_db_ids:\n"
+        ],
+        [
+          "    def library_sync_deletions_enabled(self) -> bool:\n",
+          "    def has_authoritative_library_snapshot(self, media_type: MediaType) -> bool:\n        \"\"\"\n        Return whether a completed sync lists the entire account-visible source catalogue.\n\n        Opt in only if the provider lists all accessible items for this media type,\n        aborts on incomplete pagination, and reports individual items it could not parse.\n        \"\"\"\n        return False\n\n    def library_sync_deletions_enabled(self) -> bool:\n"
+        ]
+      ]
+    },
+    "providers/audiobookshelf/__init__.py": {
+      "before": "56c9be80da5c6748d50108b1b24358f21a13c2af9bcf4bce456e47dbd346776d",
+      "after": "61c3f29a63b09c676284eb283e778f6e2a4e745ee2fdc7006f0dadae26bd3037",
+      "edits": [
+        [
+          "    async def get_library_audiobooks(self) -> AsyncGenerator[Audiobook]:\n",
+          "    def has_authoritative_library_snapshot(self, media_type: MediaType) -> bool:\n        \"\"\"Return whether sync enumerates the full catalogue for this account and library.\"\"\"\n        return media_type == MediaType.AUDIOBOOK\n\n    async def get_library_audiobooks(self) -> AsyncGenerator[Audiobook]:\n"
+        ],
+        [
+          "                # store uuids\n                self.libraries.audiobooks[book_lib_id].item_ids.update(book_ids)\n                # use expanded version for chapters/ caching.\n                books_expanded = await self._client.get_library_item_batch_book(item_ids=book_ids)\n                for book_expanded in books_expanded:\n",
+          "                # Only expose books in Browse that the account's expanded lookup returned.\n                books_expanded = await self._client.get_library_item_batch_book(item_ids=book_ids)\n                expanded_ids = {book.id_ for book in books_expanded}\n                for missing_id in set(book_ids) - expanded_ids:\n                    # Missing expansion is not proof that the source stopped listing this item.\n                    self.report_skipped_sync_item(\n                        MediaType.AUDIOBOOK, missing_id, MediaNotFoundError(\"Book details missing\")\n                    )\n                for book_expanded in books_expanded:\n                    if book_expanded.id_ not in book_ids:\n                        continue\n"
+        ],
+        [
+          "                    yield mass_audiobook\n",
+          "                    self.libraries.audiobooks[book_lib_id].item_ids.add(book_expanded.id_)\n                    yield mass_audiobook\n"
+        ]
+      ]
+    },
+    "providers/plex/__init__.py": {
+      "before": "1fdb802b93fe8b120a8917875898124f70075cd2765bc1c2a15bd20030748935",
+      "after": "26c1c510107cadf0a1be012fc9cb2d9c2d9f44804b8e70116815fa66ec114f20",
+      "edits": [
+        [
+          "    async def get_library_audiobooks(self) -> AsyncGenerator[Audiobook]:\n",
+          "    def has_authoritative_library_snapshot(self, media_type: MediaType) -> bool:\n        \"\"\"Return whether sync enumerates the full catalogue for this account and library.\"\"\"\n        return media_type in (MediaType.ALBUM, MediaType.TRACK, MediaType.AUDIOBOOK)\n\n    async def get_library_audiobooks(self) -> AsyncGenerator[Audiobook]:\n"
+        ]
+      ]
+    }
+  }
+}

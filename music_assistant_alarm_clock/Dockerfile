@@ -18,3 +18,5 @@ COPY install_alexa_lost_flow_state.py alexa_lost_flow_state.json /tmp/
 RUN python -B /tmp/install_alexa_lost_flow_state.py && rm /tmp/install_alexa_lost_flow_state.py /tmp/alexa_lost_flow_state.json
 COPY install_sleep_aware_replay.py /tmp/
 RUN python -B /tmp/install_sleep_aware_replay.py && rm /tmp/install_sleep_aware_replay.py
+COPY install_catalogue_reconciliation.py catalogue_reconciliation.json /tmp/
+RUN python -B /tmp/install_catalogue_reconciliation.py && rm /tmp/install_catalogue_reconciliation.py /tmp/catalogue_reconciliation.json

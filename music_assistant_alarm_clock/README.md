@@ -1,3 +1,37 @@
+# Music Assistant — 2.10.14-alarmclock.11
+
+Backports account-scoped catalogue reconciliation from server commit
+`815c3b04d10b86afa3d3cb9eba3e87c2d806df9d`. After a complete successful sync,
+Plex albums/tracks/audiobooks and Audiobookshelf audiobooks remove mappings for
+items the connected account can no longer access, even without a previous-sync
+cache. Other account mappings are not targeted. Disabled sync deletions, known
+skipped items and incomplete runs retain their existing safeguards.
+
+Audiobookshelf Browse includes only expanded, playable books from the account's
+listed page; missing details are reported as skipped, not treated as revocation.
+No credentials, provider settings, source assignments or database schema change.
+Existing scheduled/startup syncs use the fix; the update does not explicitly
+request a sync. Normal sync can change the library's account-specific mappings.
+
+The final build step checks all three complete input/output hashes and syntax
+before writing. Its output is byte-for-byte the reviewed server source. The
+immutable base image, dependencies and every existing `.10` Alexa, chapter,
+seasonal Autoplay and alarm overlay remain unchanged. Native amd64/arm64 CI must
+pass before activation; offline tests do not establish live account acceptance.
+
+Local source reconstruction passed 24 new catalogue/installer checks, 93 chapter
+checks, 26 Alexa checks, six replay checks, seven other integration checks and
+451 alarm checks (five additional historical alarm cases skipped). The catalogue
+suite also passed through the existing integration-test loader. Two old-code
+negative controls reproduced the revoked-mapping/Browse failures. All these
+tests blocked network access; strict alarm-template parity also passed. These
+results are source-level checks, not a local container build.
+
+Take a fresh app backup before installing. Updating restarts **Music Assistant
+only** and interrupts listening/alarms; no Home Assistant Core restart is needed.
+Keep `.10` and its backup for rollback: reinstalling old code alone does not
+undo mappings already changed by a successful sync.
+
 # Music Assistant — 2.10.14-alarmclock.10
 
 Adds `sleep_aware_replay` for the matching HA Alarm Clock integration. A
