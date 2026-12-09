@@ -1,3 +1,25 @@
+# Music Assistant — 2.10.14-alarmclock.10
+
+Adds `sleep_aware_replay` for the matching HA Alarm Clock integration. A
+confirmed speaker Stop/Pause while the linked sleep helper remains on can
+replay the exact alarm item once per command sequence, without another briefing
+or resetting the separate stalled-recovery budget. The companion retains
+session/item/source/group checks, manual volume and the original music
+restoration snapshot. Failed or uncertain replay dispatches are not blindly
+repeated.
+
+This is a final, hash-guarded build step after all existing `.9` overlays.
+The chapter, verified-stop, Autoplay filters, lost-flow and Plex/Alexa recovery
+code remains; the immutable base, app slug, options and data layout are unchanged.
+Native CI checks strict alarm-template parity against
+`HA-Alarm-Clock@a04adddc205ebb2b88a4bc759ab7406d8fabc3a6`, whole final-controller
+hashes, all unchanged chapter/alarm method hashes and both native architectures.
+
+Updating restarts Music Assistant and interrupts listening. Back up first.
+The matching HA files must be installed separately, preserving live voice-snooze
+changes, and loaded by the user's manual Core restart. Build/test success does
+not establish physical Echo/phone acceptance or resolve earlier audio faults.
+
 # Music Assistant — 2.10.14-alarmclock.6
 
 Restores missing chapter metadata when a sparse audiobook object is queued

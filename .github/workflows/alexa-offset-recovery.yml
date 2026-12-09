@@ -6,6 +6,7 @@ on:
       - tests/alexa_offset/**
       - tests/integration/**
       - tests/chapter_navigation/**
+      - tests/sleep_aware/**
       - tests/verify_queue_modes.py
       - .github/workflows/alexa-offset-recovery.yml
   workflow_dispatch:
@@ -24,7 +25,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: DaFern/HA-Alarm-Clock
-          ref: 9afed6a789f806eeb36e5a290145f85f77156993
+          ref: "a04adddc205ebb2b88a4bc759ab7406d8fabc3a6"
           path: alarm-project
           persist-credentials: false
       - name: Build hash-guarded recovery app
@@ -50,6 +51,11 @@ jobs:
           docker run --rm --network none --entrypoint python
           -v "$PWD:/workspace:ro" -w /workspace
           ma-alexa-recovery-check -B -m unittest discover -s tests/chapter_navigation -p 'test*.py' -v
+      - name: Verify additive sleep-aware replay and installer guards
+        run: >-
+          docker run --rm --network none -e SLEEP_AWARE_NATIVE_PROOF=1 --entrypoint python
+          -v "$PWD:/workspace:ro" -w /workspace
+          ma-alexa-recovery-check -B -m unittest discover -s tests/sleep_aware -p 'test*.py' -v
       - name: Record built-image chapter source and dependency proof
         run: |
           docker image inspect --format '{{.Id}}' ma-alexa-recovery-check > chapter-image-id.txt

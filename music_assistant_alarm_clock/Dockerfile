@@ -16,3 +16,5 @@ COPY autoplay_source_overlay /tmp/autoplay_source_overlay
 RUN python -B /tmp/install_autoplay_source_filters.py && rm -r /tmp/install_autoplay_source_filters.py /tmp/autoplay_source_overlay
 COPY install_alexa_lost_flow_state.py alexa_lost_flow_state.json /tmp/
 RUN python -B /tmp/install_alexa_lost_flow_state.py && rm /tmp/install_alexa_lost_flow_state.py /tmp/alexa_lost_flow_state.json
+COPY install_sleep_aware_replay.py /tmp/
+RUN python -B /tmp/install_sleep_aware_replay.py && rm /tmp/install_sleep_aware_replay.py

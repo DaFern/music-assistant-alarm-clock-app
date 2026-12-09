@@ -5,6 +5,7 @@ import importlib.metadata
 import inspect
 import json
 from pathlib import Path
+import runpy
 import sys
 
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
@@ -13,7 +14,11 @@ from music_assistant.controllers.player_queues.controller import PlayerQueuesCon
 def main():
     root = Path(__file__).resolve().parents[2]
     manifest = json.loads((root / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
-    expected = manifest["files"]
+    # Chapter files remain exact; the controller has the guarded .9 lost-flow
+    # and .10 alarm updates layered after chapter installation.
+    update = runpy.run_path(str(
+        root / "music_assistant_alarm_clock/install_sleep_aware_replay.py"))
+    expected = {**manifest["files"], "controller.py": update["AFTER"]}
     package = Path(inspect.getfile(PlayerQueuesController)).parent
     actual = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in expected}
     if actual != expected:
