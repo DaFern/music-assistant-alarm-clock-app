@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import inspect
+import json
 from pathlib import Path
 from types import SimpleNamespace as N
 import unittest
@@ -23,6 +24,7 @@ class Controller:
     _restart_lost_flow_stream = PlayerQueuesController._restart_lost_flow_stream
     _lost_flow_stream_restartable = PlayerQueuesController._lost_flow_stream_restartable
     _get_flow_queue_stream_index = PlayerQueuesController._get_flow_queue_stream_index
+    _verify_alexa_flow_restart = PlayerQueuesController._verify_alexa_flow_restart
 
 
 def fixture():
@@ -56,6 +58,13 @@ def fixture():
     controller.mass = N(players=N(
         get_player=lambda _: player, get_group_and_player_lock=lambda _: lock,
     ))
+    # The preserved .9 overlay schedules a separate 45-second verification.
+    # Record it without running real timers/I/O in this offline dispatch test.
+    controller.verification_tasks = []
+    def create_task(coroutine, *, task_id):
+        controller.verification_tasks.append(task_id)
+        coroutine.close()
+    controller.mass.create_task = create_task
     controller._check_player_permission = Mock()
     controller.signal_update = Mock()
     controller.on_player_update = Mock()
@@ -84,6 +93,8 @@ class InstalledCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "stale_or_inactive")
         controller.resume.assert_awaited_once_with(QUEUE, fade_in=False)
         controller._play_index.assert_not_awaited()
+        self.assertEqual(controller.verification_tasks,
+                         [f"verify_alexa_flow_restart_{QUEUE}_new-session"])
 
     async def test_alexa_recovery_wins_and_pending_upstream_restart_is_rejected(self):
         controller, _, _ = fixture()
@@ -111,7 +122,16 @@ class InstalledCompatibilityTests(unittest.IsolatedAsyncioTestCase):
 
     def test_pinned_flow_mapper_matches_installed_upstream_method(self):
         root = Path(__file__).resolve().parents[2]
-        pinned = ast.parse((root / "tests/alexa_offset/pinned_flow_mapper.py").read_text())
+        pinned_source = (root / "tests/alexa_offset/pinned_flow_mapper.py").read_text()
+        # Preserve the exact .9 audiobook producer-offset fixes as well as the
+        # .7 reliable-paused-position guard below; .10 changes neither.
+        changes = json.loads((root / "music_assistant_alarm_clock/alexa_lost_flow_state.json").read_text())
+        mapper_edits = changes["controllers/player_queues/playback_tracker.py"][1:]
+        self.assertEqual(len(mapper_edits), 2)
+        for old, new in mapper_edits:
+            self.assertEqual(pinned_source.count(old), 1)
+            pinned_source = pinned_source.replace(old, new, 1)
+        pinned = ast.parse(pinned_source)
         expected = next(node for node in ast.walk(pinned)
                         if isinstance(node, ast.FunctionDef)
                         and node.name == "_get_flow_queue_stream_index")
