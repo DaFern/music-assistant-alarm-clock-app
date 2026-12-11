@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 
@@ -67,8 +69,15 @@ def main() -> None:
             pnpm + ["install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=env, check=True
         )
     if args.test:
+        test_args = pnpm + ["exec", "vitest", "run", "--maxWorkers=1"]
+        if args.output:
+            args.output.resolve().mkdir(parents=True, exist_ok=True)
+            test_args += [
+                "--reporter=json",
+                "--outputFile=" + str(args.output.resolve() / "FRONTEND_TEST_RESULTS.json"),
+            ]
         subprocess.run(
-            pnpm + ["exec", "vitest", "run", "--maxWorkers=1"], cwd=source, env=env, check=True
+            test_args, cwd=source, env=env, check=True
         )
     if args.build:
         if args.output is None:
@@ -76,6 +85,7 @@ def main() -> None:
         output = args.output.resolve()
         output.mkdir(parents=True, exist_ok=True)
         subprocess.run(pnpm + ["build"], cwd=source, env=env, check=True)
+        verify(source, manifest, "after")
         subprocess.run(
             [sys.executable, "-c",
              "from setuptools.build_meta import build_wheel; import sys; build_wheel(sys.argv[1])",
@@ -90,7 +100,24 @@ def main() -> None:
             "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
             "node": subprocess.check_output(["node", "--version"], text=True).strip(),
             "pnpm": "11.8.0",
+            "python": sys.version.split()[0],
+            "setuptools": importlib.metadata.version("setuptools"),
+            "tests_requested": args.test,
         }
+        with zipfile.ZipFile(wheel) as archive:
+            proof["package_files"] = {
+                name: hashlib.sha256(archive.read(name)).hexdigest()
+                for name in archive.namelist()
+                if name.startswith("music_assistant_frontend/") and not name.endswith("/")
+            }
+        if args.test:
+            result = json.loads((output / "FRONTEND_TEST_RESULTS.json").read_text())
+            if not result["success"] or result["numFailedTests"]:
+                raise ValueError("Frontend tests did not pass")
+            proof["tests"] = {
+                key: result[key]
+                for key in ("success", "numTotalTests", "numPassedTests", "numFailedTests")
+            }
         (output / "BUILD_PROOF.json").write_text(json.dumps(proof, indent=2) + "\n")
         print(json.dumps(proof, indent=2))
 

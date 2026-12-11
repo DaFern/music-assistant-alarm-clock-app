@@ -1,15 +1,18 @@
 """Guarded local candidate export; no live server or external network access."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import tempfile
+import tarfile
 import unittest
 
 APP = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
 INSTALLER = runpy.run_path(str(APP / "install_playback_profile.py"))
 BUILDER = runpy.run_path(str(APP / "playback_profile_frontend/build.py"))
+FETCHER = runpy.run_path(str(APP / "playback_profile_frontend/fetch.py"))
 
 
 def sha(raw):
@@ -109,6 +112,31 @@ class InstallerTests(unittest.TestCase):
             (root / "src/injected.ts").write_bytes(b"export const extra = true;\n")
             with self.assertRaises(ValueError):
                 BUILDER["verify"](root, manifest, "after")
+
+    def test_frontend_archive_refuses_links_and_traversal(self):
+        for name, kind in (
+            ("root/../escape", tarfile.REGTYPE), ("root/link", tarfile.SYMTYPE),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                raw = io.BytesIO()
+                with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    member.linkname = "elsewhere"
+                    archive.addfile(member)
+                with self.assertRaises(ValueError):
+                    FETCHER["extract"](raw.getvalue(), Path(directory))
+
+    def test_all_previous_runtime_docker_steps_remain_byte_identical(self):
+        docker = (APP / "Dockerfile").read_text()
+        start = docker.index("FROM ghcr.io/dafern/music-assistant-alarm-clock-server@")
+        end = docker.index("COPY install_playback_profile.py")
+        self.assertEqual(
+            sha(docker[start:end].encode()),
+            "4412c483695c9f0597db0073f793bd71a7a7f046bcade51fbc7c456c7331e9fd",
+        )
+        self.assertIn("setuptools==84.2.1 uv==0.13.9", docker)
+        self.assertIn("PLAYBACK_FRONTEND_TESTS", docker)
 
 
 if __name__ == "__main__":

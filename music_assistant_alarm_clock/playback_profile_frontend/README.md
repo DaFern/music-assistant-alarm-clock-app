@@ -1,4 +1,4 @@
-# Playback-library candidate (server issue #1)
+# Playback-library build (server issue #1)
 
 This is a reviewed-source patch against upstream frontend `2.17.297.post4`,
 not a frontend upgrade or a new frontend fork. `manifest.json` pins the source
@@ -37,10 +37,19 @@ The installer validates every input/output hash before writing any module.
 
 ## Release boundary
 
-These are local candidate build inputs only. The production Dockerfile, version,
-published dependency pins and release workflow remain unchanged. Wiring the wheel
-and overlay into the normal release build, publication and deployment require a
-separate approval. No issue #2 stable/security upgrade is included.
+The `.13` Dockerfile builds this wheel in a separate pinned Node/Python stage,
+then installs only the verified wheel into the unchanged MA runtime, after the
+guarded server overlay. The temporary offline uv installer is removed; no runtime
+dependency resolution, Node installation or startup download is performed.
+The existing amd64/arm64 workflow passes `PLAYBACK_FRONTEND_TESTS=1` and verifies
+all installed source/asset hashes plus the behavioral regressions in the actual
+image. Supervisor builds use the same frozen inputs without rerunning the full
+frontend test suite. No issue #2 stable/security upgrade is included.
+
+Publication and updating/restarting the existing app still require approval and
+verified native build evidence plus a fresh app backup. No HA Core restart is
+needed. The upstream frontend dependency pin remains unchanged; this is a local
+replacement of that exact frontend, not an unrelated upgrade.
 
 Physical Android/speaker acceptance is not established by unit tests or a local
 bundle. Speaker transfer still needs its separate ownership investigation:

@@ -1,7 +1,8 @@
 {
   "base_release": "2.10.14-alarmclock.12",
   "server_base_commit": "be4c14135db6655c264aa10819d3cf01479e34f4",
-  "source_state": "uncommitted reviewed local candidate; not a published commit",
+  "source_commit": "9564c3cdebbf2c95b87239d500edb0f9fc06060a",
+  "source_state": "reviewed committed implementation; cumulative packaged-only fixes preserved",
   "files": {
     "controllers/player_queues/base.py": {
       "before": "ee30a7f6b8ffe76be44aba660d988f47af42a3ef8d8ae09fdcbebd4f36a8b455",

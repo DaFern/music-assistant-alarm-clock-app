@@ -7,6 +7,7 @@ on:
       - tests/integration/**
       - tests/chapter_navigation/**
       - tests/sleep_aware/**
+      - tests/playback_profile/**
       - tests/verify_queue_modes.py
       - .github/workflows/alexa-offset-recovery.yml
   workflow_dispatch:
@@ -19,7 +20,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,7 +30,23 @@ jobs:
           path: alarm-project
           persist-credentials: false
       - name: Build hash-guarded recovery app
-        run: docker build -t ma-alexa-recovery-check music_assistant_alarm_clock
+        run: >-
+          docker build --progress=plain --build-arg PLAYBACK_FRONTEND_TESTS=1
+          -t ma-alexa-recovery-check music_assistant_alarm_clock
+      - name: Verify installed playback profile and frontend in the native image
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -e PLAYBACK_PROFILE_NATIVE_PROOF=1 \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            ma-alexa-recovery-check -B tests/playback_profile/verify_installed.py > playback-profile-native-proof.json
+          docker run --rm --network none --entrypoint python \
+            -e PLAYBACK_PROFILE_NATIVE_PROOF=1 \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            ma-alexa-recovery-check -B -m unittest discover -s tests/playback_profile -p 'test*.py' -v
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: playback-profile-native-${{ matrix.runner }}
+          path: playback-profile-native-proof.json
       - name: Check installed recovery API import
         run: |
           docker run --rm -i --entrypoint python ma-alexa-recovery-check - <<'PY'

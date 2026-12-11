@@ -1,3 +1,38 @@
+# Music Assistant — 2.10.14-alarmclock.13
+
+Preserves the active playback library on Add/Play next and adds a permission-safe
+`Library:` label to both the compact player and expanded Now Playing. Ordinary
+viewers cannot read private account names; the label uses truthful Private,
+Shared, External, Unknown and empty-queue fallbacks. Generic queue events do not
+broadcast account IDs or names.
+
+The server overlay comes from `9564c3cdebbf2c95b87239d500edb0f9fc06060a`.
+Provider eligibility is intersected with the requester and playback profile;
+restricted/failed resolutions cannot replace profile attribution. Dynamic pool
+preparation is staged, and container history is deferred until successful enqueue.
+In-memory rollback does not undo an audio command already sent to a physical
+device; uncertain dispatches are not blindly retried.
+
+The frontend stays on `2.17.297.post4` with the reviewed local patch. A disposable,
+immutable Node builder verifies every pinned source-file checksum and the frozen
+lockfile, then builds a local-version wheel. No Node/build tooling is added to
+the running app. Installation checks the original frontend, verifies wheel/asset
+hashes, resolves no dependencies and proves other runtime distributions unchanged.
+The immutable MA base and every cumulative `.12` Plex, catalogue, Alexa, chapter,
+seasonal Autoplay and alarm overlay are retained.
+
+The existing native amd64/arm64 workflow runs all frontend tests during its image
+build and verifies the final server modules, every installed frontend asset,
+profile permission/queue behavior, and the existing regression suites. No separate
+candidate workflow, stable/security upgrade #2, speaker routing or permission
+setting change is included. The pre-existing transfer ownership gap stays separate.
+
+Before activation, require both native architectures to pass and create a fresh
+backup of the existing app. Updating restarts **Music Assistant only**, interrupts
+listening/alarms and preserves the app slug, options and data. No HA Core restart
+is needed. Keep `.12` and its backup for rollback. Unit tests/builds and isolated
+label layout fixtures do not establish physical Android/speaker acceptance.
+
 # Music Assistant — 2.10.14-alarmclock.12
 
 Fixes overlapping Plex Connect startup/teardown that could produce occupied-port

@@ -78,9 +78,13 @@ class InstallerTests(unittest.TestCase):
         if spec is None or spec.origin is None:
             self.fail("MA package missing from the native image")
         package = Path(spec.origin).parent
+        profile = json.loads((APP / "playback_profile.json").read_text())["files"][
+            "controllers/player_queues/controller.py"
+        ]
+        self.assertEqual(profile["before"], INSTALLER["AFTER"])
         self.assertEqual(hashlib.sha256((
             package / "controllers/player_queues/controller.py").read_bytes()).hexdigest(),
-            INSTALLER["AFTER"])
+            profile["after"])
 
 
 if __name__ == "__main__":

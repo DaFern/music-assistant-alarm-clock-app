@@ -1,0 +1,76 @@
+"""Verify exact installed server modules and every frontend asset in a native CI image."""
+
+import hashlib
+import importlib.metadata
+import importlib.util
+import inspect
+import json
+import os
+from pathlib import Path
+import sys
+
+from music_assistant.controllers.player_queues.controller import PlayerQueuesController
+from music_assistant_models.player_queue import PlayerQueue
+
+
+def main():
+    root = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
+    manifest = json.loads((root / "playback_profile.json").read_text())
+    package = Path(importlib.util.find_spec("music_assistant").origin).parent
+    actual = {}
+    for name, record in manifest["files"].items():
+        actual[name] = hashlib.sha256((package / name).read_bytes()).hexdigest()
+        if actual[name] != record["after"]:
+            raise RuntimeError(f"Installed playback module mismatch: {name}")
+    frontend = json.loads((root / "playback_profile_frontend/manifest.json").read_text())
+    proof = json.loads(Path("/opt/playback-profile/BUILD_PROOF.json").read_text())
+    for field in ("source_commit", "patch_sha256", "wheel"):
+        if proof[field] != frontend[field]:
+            raise RuntimeError(f"Installed frontend provenance mismatch: {field}")
+    if os.environ.get("PLAYBACK_PROFILE_NATIVE_PROOF") == "1":
+        if not proof["tests_requested"] or not proof["tests"]["success"]:
+            raise RuntimeError("Native CI image was built without successful frontend tests")
+    expected_version = "2.17.297.post4+alarmclock.profile1"
+    if importlib.metadata.version("music-assistant-frontend") != expected_version:
+        raise RuntimeError("The patched frontend is not installed")
+    distribution = importlib.metadata.distribution("music-assistant-frontend")
+    site = Path(distribution.locate_file(""))
+    for name, expected in proof["package_files"].items():
+        if hashlib.sha256((site / name).read_bytes()).hexdigest() != expected:
+            raise RuntimeError(f"Installed frontend asset mismatch: {name}")
+    files = {
+        path.relative_to(site).as_posix()
+        for path in (site / "music_assistant_frontend").rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+    if files != set(proof["package_files"]):
+        raise RuntimeError("Frontend contains missing or stale assets")
+    scripts = [
+        (site / name).read_bytes() for name in files if name.endswith(".js")
+    ]
+    if not any(b"player_queues/playback_profile" in raw for raw in scripts):
+        raise RuntimeError("Frontend has no authorized playback-profile read")
+    if not any(b"Library:" in raw for raw in scripts):
+        raise RuntimeError("Frontend library label is missing")
+    assert callable(PlayerQueuesController.get_playback_profile)
+    assert "Scope.QUEUES_READ" in inspect.getsource(PlayerQueuesController.get_playback_profile)
+    assert "userid" not in PlayerQueue.__dataclass_fields__
+    assert "playback_profile_known" not in PlayerQueue.__dataclass_fields__
+    print(json.dumps({
+        "evidence": "isolated native image, not live playback acceptance",
+        "python": sys.version,
+        "server_source_commit": manifest["source_commit"],
+        "server_files": actual,
+        "frontend_version": expected_version,
+        "frontend_source_commit": proof["source_commit"],
+        "frontend_patch_sha256": proof["patch_sha256"],
+        "frontend_wheel_sha256": proof["wheel_sha256"],
+        "frontend_file_count": len(files),
+        "frontend_tests": proof.get("tests"),
+        "build_node": proof["node"],
+        "build_pnpm": proof["pnpm"],
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()

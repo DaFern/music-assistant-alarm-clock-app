@@ -19,6 +19,15 @@ def main():
     update = runpy.run_path(str(
         root / "music_assistant_alarm_clock/install_sleep_aware_replay.py"))
     expected = {**manifest["files"], "controller.py": update["AFTER"]}
+    profile = json.loads((
+        root / "music_assistant_alarm_clock/playback_profile.json"
+    ).read_text())["files"]
+    for name in tuple(expected):
+        record = profile.get("controllers/player_queues/" + name)
+        if record is not None:
+            if record["before"] != expected[name]:
+                raise RuntimeError(f"Playback overlay does not preserve the chapter input: {name}")
+            expected[name] = record["after"]
     package = Path(inspect.getfile(PlayerQueuesController)).parent
     actual = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in expected}
     if actual != expected:
