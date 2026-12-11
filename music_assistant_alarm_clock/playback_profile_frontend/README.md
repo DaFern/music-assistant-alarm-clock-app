@@ -13,8 +13,10 @@ python build.py /path/to/frontend-source --test
 python build.py /path/to/frontend-source --build --output /path/to/local-artifacts
 ```
 
-For the `.14` production recipe, add `--diagnostics` to each invocation above.
-The unflagged path remains the `.13` source replay for comparison.
+For the frozen `.14` recipe, add `--diagnostics` to each invocation above.
+For the `.15` production recipe, use `build_readiness.py` instead of `build.py`,
+without `--diagnostics`. The original builder remains frozen for `.13`/`.14`
+replays and is called by the `.15` builder before the readiness layer.
 
 Use Python with setuptools installed and Node compatible with the pinned frontend.
 The recipe uses exactly pnpm 11.8.0 and the existing frozen lockfile; no dependency
@@ -40,7 +42,7 @@ The installer validates every input/output hash before writing any module.
 
 ## Release boundary
 
-The `.14` Dockerfile builds this wheel in a separate pinned Node/Python stage,
+The Dockerfile builds this wheel in a separate pinned Node/Python stage,
 then installs only the verified wheel into the unchanged MA runtime, after the
 guarded server overlay. The temporary offline uv installer is removed; no runtime
 dependency resolution, Node installation or startup download is performed.
@@ -67,8 +69,8 @@ failure and an unresolved read to the same visible label; its normal app logs do
 not establish which occurred in the affected session.
 
 `diagnostics.patch` is a separate, reviewed overlay on the frozen `.13` sources.
-The `.14` Dockerfile explicitly passes `--diagnostics` in both tested/normal build
-paths. `build.py` verifies/applies the `.13` patch followed by the diagnostic
+The frozen `.14` build path passes `--diagnostics`. The `.15` wrapper retains
+that exact replay before applying readiness. `build.py` verifies/applies the `.13` patch followed by the diagnostic
 layer, verifies all resulting sources, and builds the distinct
 `2.17.297.post4+alarmclock.profile1.diag1` wheel. The effective manifest and both
 patch hashes travel with the build proof; the installer uses that effective
@@ -121,3 +123,48 @@ The owner approved `.14` release wiring, commit/push and Music Assistant-only
 deployment/restart after the separate preparation. Exact native amd64/arm64 CI
 and a fresh app backup remain mandatory deployment gates. Source preparation
 and a local build alone do not prove deployment, the live fault's cause, or a fix.
+
+## Readiness fix (`.15`)
+
+The owner captured `Library: Unknown — not_ready` on `.14`. The composable
+incorrectly used `store.apiInitialized`, which defaults to `false` and is never
+set by the application. The real lifecycle is `api.state`, and `App.vue` sets
+`ConnectionState.INITIALIZED` after initial state synchronization. This prevented
+the authorized profile read and event/poll subscriptions from ever starting.
+The old unit and command-layer tests forced the obsolete flag to `true`, hiding
+this wiring error.
+
+`readiness.patch` changes only the composable, three test files and wheel version. It uses
+the real API readiness state for reads, reactive invalidation and subscription
+lifecycle; the independent transport guard remains. It does not change server
+attribution, visibility permissions, labels, stored data, queues or playback.
+Tests now leave the old store flag false; command-layer regressions use the
+actual store/API, including startup, every non-ready state, reconnect, session
+changes, stale responses, event/poll refresh and final-consumer cleanup.
+The chapter-display test's incomplete API mock also declares the uninitialized
+state, without changing its chapter assertions or any production chapter code.
+
+`readiness.json` pins the frozen `.14` recipe and candidate input/output hashes.
+On a disposable, verified `.14` source tree, use:
+
+```sh
+python prepare_readiness.py /path/to/disposable-frontend
+python prepare_readiness.py /path/to/disposable-frontend --apply
+python prepare_readiness.py /path/to/disposable-frontend --verify-only
+# Run the pinned frontend's Vitest, vue-tsc, ESLint and Prettier tools there.
+```
+
+The helper defaults to a non-mutating check and never builds or deploys anything.
+The approved `.15` Dockerfile uses the separate `build_readiness.py` builder,
+which replays the frozen `.13`/`.14` recipe, then the guarded readiness layer,
+and builds `2.17.297.post4+alarmclock.profile1.diag1.ready1`. Its effective
+manifest, three patch hashes, wheel/version and asset hashes travel with the
+proof and are checked during installation and native-image verification.
+`build.py`, both older patches and all server/runtime overlays remain unchanged.
+
+All 3,243 frontend tests passed locally, including 14 added lifecycle cases;
+65 focused label/chapter tests and 12 installer/recipe checks also passed.
+No assertions or timeouts were relaxed. Exact-commit native amd64/arm64 builds,
+installed-image regressions and a fresh app-only backup gate deployment.
+Successful tests establish the readiness repair, not the affected live server's
+next profile response or physical-device acceptance.

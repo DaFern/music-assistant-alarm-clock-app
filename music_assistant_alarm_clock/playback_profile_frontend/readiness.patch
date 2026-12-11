@@ -1,0 +1,403 @@
+--- a/src/composables/playbackLibrary.ts
++++ b/src/composables/playbackLibrary.ts
+@@ -1,6 +1,6 @@
+ import { createSharedComposable } from "@vueuse/core";
+ import { computed, onScopeDispose, shallowRef, watch } from "vue";
+-import api from "@/plugins/api";
++import api, { ConnectionState } from "@/plugins/api";
+ import { EventType, type EventMessage } from "@/plugins/api/interfaces";
+ import { store } from "@/plugins/store";
+ import { resolveExternalSource } from "./externalSource";
+@@ -61,7 +61,7 @@
+     await Promise.resolve();
+     if (disposed || request !== generation) return;
+     const queue = store.activePlayerQueue;
+-    if (!store.apiInitialized) {
++    if (api.state.value !== ConnectionState.INITIALIZED) {
+       lookupState.value = "not_ready";
+       return;
+     }
+@@ -105,17 +105,17 @@
+       store.activePlayer?.active_source,
+       store.activePlayer?.powered,
+       store.currentUser,
+-      store.apiInitialized,
+-      store.apiInitialized ? api.transportState.value : undefined,
++      api.state.value,
++      api.transportState.value,
+     ],
+     refresh,
+     { immediate: true, deep: true, flush: "sync" },
+   );
+ 
+   watch(
+-    () => store.apiInitialized,
+-    (initialized, _previous, onCleanup) => {
+-      if (!initialized) return;
++    () => api.state.value,
++    (state, _previous, onCleanup) => {
++      if (state !== ConnectionState.INITIALIZED) return;
+       const unsubscribe = api.subscribe_multi(
+         [
+           EventType.QUEUE_UPDATED,
+--- a/tests/composables/playbackLibrary.test.ts
++++ b/tests/composables/playbackLibrary.test.ts
+@@ -18,7 +18,7 @@
+ import type { PlaybackProfile } from "@/composables/playbackLibrary";
+ 
+ const storeMock = reactive({
+-  apiInitialized: true,
++  apiInitialized: false,
+   activePlayerId: "q1",
+   activePlayer: {
+     player_id: "q1",
+@@ -35,6 +35,7 @@
+   (event: { event: EventType; object_id?: string }) => void
+ >();
+ const apiMock = {
++  state: ref("initialized"),
+   transportState: ref("connected"),
+   getPlaybackProfile: vi.fn<(queue_id: string) => Promise<PlaybackProfile>>(),
+   subscribe_multi: vi.fn((_events, callback) => {
+@@ -43,7 +44,10 @@
+   }),
+ };
+ vi.mock("@/plugins/store", () => ({ store: storeMock }));
+-vi.mock("@/plugins/api", () => ({ default: apiMock }));
++vi.mock("@/plugins/api", () => ({
++  default: apiMock,
++  ConnectionState: { INITIALIZED: "initialized" },
++}));
+ const { usePlaybackLibrary } = await import("@/composables/playbackLibrary");
+ const { default: PlaybackLibraryLabel } =
+   await import("@/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue");
+@@ -62,7 +66,7 @@
+   vi.useFakeTimers();
+   vi.clearAllMocks();
+   debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+-  storeMock.apiInitialized = true;
++  apiMock.state.value = "initialized";
+   storeMock.activePlayerId = "q1";
+   storeMock.activePlayer = {
+     player_id: "q1",
+@@ -390,7 +394,7 @@
+     [
+       "not_ready",
+       (): void => {
+-        storeMock.apiInitialized = false;
++        apiMock.state.value = "authenticated";
+       },
+     ],
+     [
+--- a/tests/composables/playbackLibraryTransport.test.ts
++++ b/tests/composables/playbackLibraryTransport.test.ts
+@@ -1,4 +1,4 @@
+-import { effectScope, reactive, type EffectScope } from "vue";
++import { effectScope, type EffectScope } from "vue";
+ import { flushPromises } from "@vue/test-utils";
+ import {
+   afterEach,
+@@ -9,34 +9,20 @@
+   vi,
+   type MockInstance,
+ } from "vitest";
+-import type { Player, PlayerQueue, User } from "@/plugins/api/interfaces";
+-
+-const storeMock = reactive({
+-  apiInitialized: true,
+-  activePlayerId: "kitchen-fixture",
+-  activePlayer: {
+-    player_id: "kitchen-fixture",
+-    powered: true,
+-    active_source: "kitchen-fixture",
+-    source_list: [],
+-  } as unknown as Player,
+-  activePlayerQueue: {
+-    queue_id: "kitchen-fixture",
+-    active: true,
+-    items: 2,
+-  } as PlayerQueue,
+-  currentUser: {
+-    user_id: "viewer-fixture",
+-    display_name: "Different viewer",
+-    role: "admin",
+-  } as User,
+-});
+-vi.mock("@/plugins/store", () => ({ store: storeMock }));
+-const { default: api, ConnectionState } = await import("@/plugins/api");
+-const { usePlaybackLibrary } = await import("@/composables/playbackLibrary");
++import {
++  EventType,
++  type Player,
++  type PlayerQueue,
++  type User,
++} from "@/plugins/api/interfaces";
++import api, { ConnectionState } from "@/plugins/api";
++import { store } from "@/plugins/store";
++import { usePlaybackLibrary } from "@/composables/playbackLibrary";
++import type { PlaybackProfile } from "@/composables/playbackLibrary";
+ 
+ let scope: EffectScope;
+ let debug: MockInstance<(...args: unknown[]) => void>;
++let listenerCount: number;
+ const send = vi.fn();
+ 
+ beforeEach(() => {
+@@ -46,26 +32,216 @@
+   api.state.value = ConnectionState.INITIALIZED;
+   api.transportState.value = "connected";
+   api["transport"] = { send } as never;
++  // Use the real store and API: never manufacture readiness by changing the
++  // abandoned apiInitialized flag, which remains false in the running app.
++  expect(store.apiInitialized).toBe(false);
++  store.activePlayerId = "kitchen-fixture";
++  api.players["kitchen-fixture"] = {
++    player_id: "kitchen-fixture",
++    powered: true,
++    active_source: "kitchen-fixture",
++    source_list: [],
++  } as unknown as Player;
++  api.queues["kitchen-fixture"] = {
++    queue_id: "kitchen-fixture",
++    active: true,
++    items: 2,
++  } as PlayerQueue;
++  store.currentUser = {
++    user_id: "viewer-fixture",
++    display_name: "Different viewer",
++    role: "admin",
++  } as User;
++  listenerCount = api["eventCallbacks"].length;
+   scope = effectScope();
+ });
+ 
+ afterEach(() => {
+   scope.stop();
+   expect(api["commands"].size).toBe(0);
++  expect(api["eventCallbacks"]).toHaveLength(listenerCount);
++  expect(vi.getTimerCount()).toBe(0);
+   api["transport"] = undefined;
++  api.state.value = ConnectionState.DISCONNECTED;
++  store.activePlayerId = undefined;
++  store.currentUser = undefined;
++  delete api.players["kitchen-fixture"];
++  delete api.queues["kitchen-fixture"];
+   debug.mockRestore();
+   vi.useRealTimers();
+ });
+ 
+-function request() {
+-  expect(send).toHaveBeenCalledTimes(1);
+-  const message = JSON.parse(send.mock.calls[0][0]);
++function request(index = 0) {
++  expect(send).toHaveBeenCalledTimes(index + 1);
++  const message = JSON.parse(send.mock.calls[index][0]);
+   expect(message.command).toBe("player_queues/playback_profile");
+   expect(message.args).toEqual({ queue_id: "kitchen-fixture" });
+   return message;
+ }
+ 
++function respond(message: { message_id: string }, result: PlaybackProfile) {
++  api["handleResultMessage"]({
++    message_id: message.message_id,
++    result,
++  } as never);
++}
++
+ describe("playback-library diagnostics over the real frontend command layer", () => {
++  it("looks up the profile with real initialized API state and the unchanged false store flag", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    expect(store.apiInitialized).toBe(false);
++    respond(request(), { status: "named", display_name: "Daniel" });
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Daniel");
++    expect(library.diagnostic.value).toBe("server_named");
++  });
++
++  it.each(
++    Object.values(ConnectionState).filter(
++      (state) => state !== ConnectionState.INITIALIZED,
++    ),
++  )(
++    "waits in %s until authenticated state synchronization completes",
++    async (state) => {
++      api.state.value = state;
++      const library = scope.run(() => usePlaybackLibrary())!;
++      await flushPromises();
++      expect(library.diagnostic.value).toBe("not_ready");
++      expect(send).not.toHaveBeenCalled();
++      expect(api["eventCallbacks"]).toHaveLength(listenerCount);
++      expect(vi.getTimerCount()).toBe(0);
++      api.state.value = ConnectionState.INITIALIZED;
++      await flushPromises();
++      respond(request(), { status: "private", display_name: null });
++      await flushPromises();
++      expect(library.libraryName.value).toBe("Private");
++      expect(library.diagnostic.value).toBe("server_private");
++      expect(api["eventCallbacks"]).toHaveLength(listenerCount + 3);
++      expect(vi.getTimerCount()).toBe(1);
++    },
++  );
++
++  it("refreshes on queue/auth events and polling, with one subscription shared by both views", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    const second = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    respond(request(), { status: "named", display_name: "Megan" });
++    await flushPromises();
++    expect(api["eventCallbacks"]).toHaveLength(listenerCount + 3);
++    expect(vi.getTimerCount()).toBe(1);
++    api.signalEvent({
++      event: EventType.QUEUE_UPDATED,
++      object_id: "another-queue",
++    });
++    await flushPromises();
++    expect(send).toHaveBeenCalledTimes(1);
++    api.signalEvent({
++      event: EventType.QUEUE_UPDATED,
++      object_id: "kitchen-fixture",
++    });
++    expect(library.libraryName.value).toBe("Unknown");
++    await flushPromises();
++    respond(request(1), { status: "named", display_name: "Daniel" });
++    await flushPromises();
++    expect(second.libraryName.value).toBe("Daniel");
++    api.signalEvent({ event: EventType.AUTH_SESSION, object_id: "" });
++    expect(library.libraryName.value).toBe("Unknown");
++    await flushPromises();
++    respond(request(2), { status: "private", display_name: null });
++    await flushPromises();
++    await vi.advanceTimersByTimeAsync(30_000);
++    respond(request(3), { status: "shared", display_name: null });
++    await flushPromises();
++    expect(second.libraryName.value).toBe("Shared");
++  });
++
++  it("clears names on API reconnect, refuses early reads and resubscribes without duplicates", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    respond(request(), { status: "named", display_name: "Megan" });
++    await flushPromises();
++    for (let attempt = 1; attempt <= 2; attempt++) {
++      // Even if the transport hasn't reported its loss yet, API readiness alone
++      // must immediately invalidate the old result and stop refresh activity.
++      api.state.value = ConnectionState.RECONNECTING;
++      expect(library.libraryName.value).toBe("Unknown");
++      await flushPromises();
++      expect(library.diagnostic.value).toBe("not_ready");
++      expect(api["eventCallbacks"]).toHaveLength(listenerCount);
++      expect(vi.getTimerCount()).toBe(0);
++      api.state.value = ConnectionState.AUTHENTICATED;
++      await vi.advanceTimersByTimeAsync(60_000);
++      expect(send).toHaveBeenCalledTimes(attempt);
++      api.state.value = ConnectionState.INITIALIZED;
++      await flushPromises();
++      respond(request(attempt), { status: "private", display_name: null });
++      await flushPromises();
++      expect(library.libraryName.value).toBe("Private");
++      expect(api["eventCallbacks"]).toHaveLength(listenerCount + 3);
++      expect(vi.getTimerCount()).toBe(1);
++    }
++  });
++
++  it("rejects an old session's late result until the new session is initialized and authorized", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    const stale = request();
++    api.state.value = ConnectionState.AUTH_REQUIRED;
++    store.currentUser = {
++      user_id: "new-viewer",
++      role: "guest",
++    } as User;
++    await flushPromises();
++    respond(stale, { status: "named", display_name: "Old private name" });
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Unknown");
++    expect(library.diagnostic.value).toBe("not_ready");
++    expect(debug).not.toHaveBeenCalled();
++    api.state.value = ConnectionState.AUTHENTICATED;
++    await flushPromises();
++    expect(send).toHaveBeenCalledTimes(1);
++    api.state.value = ConnectionState.INITIALIZED;
++    await flushPromises();
++    respond(request(1), { status: "private", display_name: null });
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Private");
++    expect(debug.mock.calls).toEqual([
++      ["[playback-library]", "server_private"],
++    ]);
++  });
++
++  it("clears a name during transport loss even before API state changes", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    respond(request(), { status: "named", display_name: "Daniel" });
++    await flushPromises();
++    api.transportState.value = "disconnected";
++    expect(library.libraryName.value).toBe("Unknown");
++    await flushPromises();
++    expect(library.diagnostic.value).toBe("disconnected");
++    expect(send).toHaveBeenCalledTimes(1);
++    api.transportState.value = "connected";
++    await flushPromises();
++    respond(request(1), { status: "private", display_name: null });
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Private");
++  });
++
++  it("does not publish a late result or restart subscriptions after the final view unmounts", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    const pending = request();
++    scope.stop();
++    respond(pending, { status: "named", display_name: "Old private name" });
++    api.state.value = ConnectionState.AUTHENTICATED;
++    api.state.value = ConnectionState.INITIALIZED;
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(library.libraryName.value).toBe("Unknown");
++    expect(debug).not.toHaveBeenCalled();
++    expect(send).toHaveBeenCalledTimes(1);
++  });
++
+   it("uses Megan from the authorized result, never the signed-in viewer", async () => {
+     const library = scope.run(() => usePlaybackLibrary())!;
+     await flushPromises();
+--- a/tests/layouts/PlayerTrackDetails.test.ts
++++ b/tests/layouts/PlayerTrackDetails.test.ts
+@@ -26,15 +26,22 @@
+ // QualityDetailsBtn's audio-processing chain imports ProviderIcon, which
+ // needs the real api singleton; stub it since it is never shown here
+ // (showQualityDetailsBtn is false in every test below).
+-vi.mock("@/plugins/api", () => {
++vi.mock("@/plugins/api", async () => {
++  const { ref } = await vi.importActual<typeof import("vue")>("vue");
+   const api = {
++    state: ref("disconnected"),
++    transportState: ref("disconnected"),
+     players: {},
+     queues: {},
+     queueElapsedTime: {},
+     providers: {},
+     providerManifests: {},
+   };
+-  return { api, default: api };
++  return {
++    api,
++    default: api,
++    ConnectionState: { INITIALIZED: "initialized" },
++  };
+ });
+ 
+ vi.mock("@/composables/useServerTime", () => ({
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,7 +5,7 @@
+ [project]
+ name         = "music-assistant-frontend"
+ # The version is set by GH action on release
+-version = "2.17.297.post4+alarmclock.profile1.diag1"
++version = "2.17.297.post4+alarmclock.profile1.diag1.ready1"
+ license      = "Apache-2.0"
+ description  = "The Music Assistant frontend"
+ readme       = "README.md"

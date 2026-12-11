@@ -25,17 +25,20 @@ def main():
     frontend_root = root / "playback_profile_frontend"
     frontend = json.loads((frontend_root / "manifest.json").read_text())
     diagnostic = json.loads((frontend_root / "diagnostics.json").read_text())
+    readiness = json.loads((frontend_root / "readiness.json").read_text())
     proof = json.loads(Path("/opt/playback-profile/BUILD_PROOF.json").read_text())
     for field in ("source_commit", "patch_sha256", "wheel"):
-        expected = diagnostic["wheel"] if field == "wheel" else frontend[field]
+        expected = readiness["wheel"] if field == "wheel" else frontend[field]
         if proof[field] != expected:
             raise RuntimeError(f"Installed frontend provenance mismatch: {field}")
     if proof.get("diagnostics_patch_sha256") != diagnostic["patch_sha256"]:
         raise RuntimeError("Installed diagnostic patch provenance mismatch")
+    if proof.get("readiness_patch_sha256") != readiness["patch_sha256"]:
+        raise RuntimeError("Installed readiness patch provenance mismatch")
     if os.environ.get("PLAYBACK_PROFILE_NATIVE_PROOF") == "1":
         if not proof["tests_requested"] or not proof["tests"]["success"]:
             raise RuntimeError("Native CI image was built without successful frontend tests")
-    expected_version = diagnostic["frontend_version"]
+    expected_version = readiness["frontend_version"]
     if proof.get("frontend_version") != expected_version:
         raise RuntimeError("Installed frontend version provenance mismatch")
     if importlib.metadata.version("music-assistant-frontend") != expected_version:
@@ -75,6 +78,7 @@ def main():
         "frontend_source_commit": proof["source_commit"],
         "frontend_patch_sha256": proof["patch_sha256"],
         "diagnostics_patch_sha256": proof["diagnostics_patch_sha256"],
+        "readiness_patch_sha256": proof["readiness_patch_sha256"],
         "frontend_wheel_sha256": proof["wheel_sha256"],
         "frontend_file_count": len(files),
         "frontend_tests": proof.get("tests"),

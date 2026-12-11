@@ -9,12 +9,14 @@ import shutil
 import tempfile
 import tarfile
 import unittest
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
 INSTALLER = runpy.run_path(str(APP / "install_playback_profile.py"))
 BUILDER = runpy.run_path(str(APP / "playback_profile_frontend/build.py"))
 FETCHER = runpy.run_path(str(APP / "playback_profile_frontend/fetch.py"))
 DIAGNOSTICS = runpy.run_path(str(APP / "playback_profile_frontend/prepare_diagnostics.py"))
+READINESS = runpy.run_path(str(APP / "playback_profile_frontend/prepare_readiness.py"))
 
 
 def sha(raw):
@@ -159,7 +161,7 @@ class InstallerTests(unittest.TestCase):
         })
         for name in diagnostic["files"]:
             self.assertEqual(candidate["files"][name], diagnostic["files"][name])
-        self.assertEqual((APP / "Dockerfile").read_text().count("--diagnostics"), 2)
+        self.assertEqual((APP / "Dockerfile").read_text().count("/recipe/build_readiness.py"), 2)
         self.assertIn('str(ROOT / "prepare_diagnostics.py")', (
             APP / "playback_profile_frontend/build.py"
         ).read_text())
@@ -189,6 +191,71 @@ class InstallerTests(unittest.TestCase):
                     (root / "diagnostics.json").write_text(json.dumps(data))
                 with self.assertRaises(ValueError):
                     DIAGNOSTICS["load_recipe"](root)
+
+    def test_readiness_is_a_versioned_label_only_release_on_frozen_dot14(self):
+        baseline, readiness, candidate = READINESS["load_recipe"]()
+        self.assertEqual(readiness["base_release"], "2.10.14-alarmclock.14")
+        self.assertEqual(set(readiness["files"]), READINESS["FILES"])
+        self.assertEqual(baseline["build_inputs"], candidate["build_inputs"])
+        self.assertEqual(baseline["source_files"], candidate["source_files"])
+        self.assertNotEqual(baseline["wheel"], candidate["wheel"])
+        self.assertEqual(readiness["wheel"], candidate["wheel"])
+        self.assertEqual(readiness["frontend_version"], candidate["frontend_version"])
+        self.assertEqual(readiness["patch_sha256"], candidate["readiness_patch_sha256"])
+        for name, record in readiness["files"].items():
+            expected = baseline["files"].get(name, {}).get("after", baseline["source_files"].get(name))
+            self.assertEqual(record["before"], expected)
+            self.assertEqual(candidate["files"][name], record)
+        self.assertNotIn("readiness", (APP / "playback_profile_frontend/build.py").read_text())
+        self.assertIn('readiness_patch_sha256', (APP / "playback_profile_frontend/install.py").read_text())
+
+    def test_readiness_rejects_recipe_drift_and_scope_changes(self):
+        recipe = APP / "playback_profile_frontend"
+        names = (
+            "build.py", "manifest.json", "playback-profile.patch",
+            "diagnostics.patch", "diagnostics.json", "prepare_diagnostics.py",
+            "readiness.patch", "readiness.json",
+        )
+        for fault in ("base", "patch", "before", "path"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in names:
+                    shutil.copy2(recipe / name, root / name)
+                if fault == "base":
+                    (root / "diagnostics.json").write_text("unreviewed\n")
+                elif fault == "patch":
+                    (root / "readiness.patch").write_text("unreviewed\n")
+                else:
+                    data = json.loads((root / "readiness.json").read_text())
+                    name = next(iter(data["files"]))
+                    if fault == "before":
+                        data["files"][name]["before"] = "0" * 64
+                    else:
+                        data["files"]["../../outside.ts"] = data["files"].pop(name)
+                    (root / "readiness.json").write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    READINESS["load_recipe"](root)
+
+    def test_frontend_installer_refuses_missing_or_changed_readiness_provenance(self):
+        manifest = READINESS["load_recipe"]()[2]
+        for value in (None, "0" * 64):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                main = runpy.run_path(str(APP / "playback_profile_frontend/install.py"))["main"]
+                main.__globals__["ROOT"] = root
+                (root / "manifest.json").write_text(json.dumps(manifest))
+                proof = {name: manifest[name] for name in (
+                    "source_commit", "patch_sha256", "wheel", "diagnostics_patch_sha256",
+                    "frontend_version",
+                )}
+                if value is not None:
+                    proof["readiness_patch_sha256"] = value
+                (root / "BUILD_PROOF.json").write_text(json.dumps(proof))
+                with patch("subprocess.run") as install, self.assertRaisesRegex(
+                    RuntimeError, "Frontend provenance mismatch: readiness_patch_sha256"
+                ):
+                    main()
+                install.assert_not_called()
 
 
 if __name__ == "__main__":

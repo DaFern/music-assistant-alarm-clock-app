@@ -26,7 +26,10 @@ def main() -> None:
     """Verify provenance and replace the frontend in the disposable image build only."""
     manifest = json.loads((ROOT / "manifest.json").read_text())
     proof = json.loads((ROOT / "BUILD_PROOF.json").read_text())
-    for field in ("source_commit", "patch_sha256", "wheel", "diagnostics_patch_sha256", "frontend_version"):
+    for field in (
+        "source_commit", "patch_sha256", "wheel", "diagnostics_patch_sha256",
+        "readiness_patch_sha256", "frontend_version",
+    ):
         if proof.get(field) != manifest.get(field):
             raise RuntimeError(f"Frontend provenance mismatch: {field}")
     wheel = ROOT / manifest["wheel"]
@@ -64,6 +67,7 @@ def main() -> None:
     print(json.dumps({
         "frontend_version": expected_version, "wheel_sha256": proof["wheel_sha256"],
         "source_commit": proof["source_commit"], "patch_sha256": proof["patch_sha256"],
+        "readiness_patch_sha256": proof.get("readiness_patch_sha256"),
         "other_runtime_distributions_unchanged": True,
     }), flush=True)
 

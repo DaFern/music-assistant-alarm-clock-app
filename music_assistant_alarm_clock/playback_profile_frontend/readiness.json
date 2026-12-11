@@ -1,0 +1,30 @@
+{
+  "base_release": "2.10.14-alarmclock.14",
+  "base_diagnostics_sha256": "de3126801e2574df53eeafc3c1fb3c1df6493ef847bec5740cb2a044af08c615",
+  "patch_sha256": "1e7f19e6d699956b01704a35a9e796633557f6b520cb1bb1ccf5e3908cd82b23",
+  "frontend_version": "2.17.297.post4+alarmclock.profile1.diag1.ready1",
+  "wheel": "music_assistant_frontend-2.17.297.post4+alarmclock.profile1.diag1.ready1-py3-none-any.whl",
+  "scope": "Reviewed .15 label readiness fix; server attribution and permissions unchanged",
+  "files": {
+    "src/composables/playbackLibrary.ts": {
+      "before": "722de0086e5cae5fd550ad1359263e532631e1385a39bb0c5ad91f33928c6465",
+      "after": "26d58261b0e23fbabb7913df77901bfd29785262faf2b697554e7c87706c7626"
+    },
+    "tests/composables/playbackLibrary.test.ts": {
+      "before": "a1649b04479c9468e5d533de08799480562641e0a39caa18f91645dac3e74185",
+      "after": "eb6f4b9cf25e4da7128c494edd35c9d502e708feb4e498f92c081213046f742c"
+    },
+    "tests/composables/playbackLibraryTransport.test.ts": {
+      "before": "e1bb3f3f61c457b9d34a3e2890962eb705000d11e24b9f4aae56e30992114191",
+      "after": "76a17b9b9196eeccfeb34ddca9bc6d2d7bec30fabea926fee514c7d3f2f2f96d"
+    },
+    "tests/layouts/PlayerTrackDetails.test.ts": {
+      "before": "f9874a8e2fb084cf2d985240715bbe0e71e8098b23be4fdea00486c778ba0e06",
+      "after": "faada7f13dc2604d0bbc8b2b063ba4c12c37ffa829d6b092dd6e3f7ae085dff4"
+    },
+    "pyproject.toml": {
+      "before": "382744b7fbe2dc1900ef640e783143f55ac80b1433e07c07d1923af4a4b6e711",
+      "after": "90632a2d557eb5f8b4e50cd4b4b9da59d6c67a6ccd972ea5a0db51672c6d4b6b"
+    }
+  }
+}

@@ -1,3 +1,33 @@
+# Music Assistant — 2.10.14-alarmclock.15
+
+Fixes the playback-library label remaining at `Unknown — not_ready` even after
+the application has authenticated and initialized. The label previously checked
+the obsolete `store.apiInitialized` flag, which the application never sets.
+It now uses the real `api.state === ConnectionState.INITIALIZED` lifecycle for
+the authorized read, event/poll subscriptions and reconnect/session invalidation.
+The independent transport guard and stale-response/privacy protections remain.
+
+The regression failed on unchanged `.14` with zero profile requests despite an
+initialized real API/store. The repaired frontend passed all 3,243 local tests,
+including 14 added lifecycle cases. The chapter-display test's incomplete API
+mock now declares its uninitialized state; its assertions and production chapter
+code are unchanged. Type checks, focused lint/formatting, recipe guards and a local
+production JavaScript bundle also passed. Native release-image validation on
+both architectures is still required before publication/deployment.
+
+The frozen `.13` and `.14` patches/build recipe remain unchanged. A separate
+guarded third layer and builder produce
+`2.17.297.post4+alarmclock.profile1.diag1.ready1`; build/install proofs verify
+all three patch hashes, wheel/version and every installed asset. Server modules,
+permissions, playback attribution, data, queues, provider eligibility and all
+earlier Plex, Alexa, chapter, catalogue, Autoplay and alarm fixes stay unchanged.
+No Kiosk APK change or upstream/security upgrade is included.
+
+Create a fresh app-only backup before updating the existing app. The update
+restarts Music Assistant only and briefly interrupts listening/alarms, not
+Home Assistant Core. Deployment/asset verification does not itself prove the
+affected authenticated session's next profile response or physical acceptance.
+
 # Music Assistant — 2.10.14-alarmclock.14
 
 Adds diagnostic outcomes to the playback-library label without changing its
