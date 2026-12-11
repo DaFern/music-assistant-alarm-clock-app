@@ -1,0 +1,238 @@
+{
+  "base_release": "2.10.14-alarmclock.12",
+  "server_base_commit": "be4c14135db6655c264aa10819d3cf01479e34f4",
+  "source_state": "uncommitted reviewed local candidate; not a published commit",
+  "files": {
+    "controllers/player_queues/base.py": {
+      "before": "ee30a7f6b8ffe76be44aba660d988f47af42a3ef8d8ae09fdcbebd4f36a8b455",
+      "after": "8549114142b19073c08d406a19745e52be783579665056835c5c339ab4c73f08",
+      "edits": [
+        [
+          "    from music_assistant_models.media_items import MediaItemType\n",
+          "    from music_assistant_models.media_items import MediaItemType, Track\n"
+        ],
+        [
+          "        def store_sources(self, queue: PlayerQueue, items: list[MediaItemType]) -> None: ...\n",
+          "        def store_sources(self, queue: PlayerQueue, items: list[MediaItemType]) -> None: ...\n        async def get_tracks_for_playback(self, media_item: MediaItemType) -> list[Track]: ...\n        async def get_dynamic_source_tracks(self, item: MediaItemType) -> list[Track]: ...\n"
+        ]
+      ]
+    },
+    "controllers/player_queues/controller.py": {
+      "before": "54cfb163d048775e1f4b965dd6f84fe21ba3d0f93d457cd5c8996dc3b9008c60",
+      "after": "7a3f6b487ba39d54c4a2b6a15e28ef714504c04bd3a57d7f875600cc8477e26c",
+      "edits": [
+        [
+          "import random\n",
+          "import random\nimport re\n"
+        ],
+        [
+          "from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user\n",
+          "from music_assistant.controllers.webserver.helpers.auth_middleware import (\n    get_current_user,\n    has_scope,\n)\n"
+        ],
+        [
+          "        return queue_data.queue if queue_data else None\n",
+          "        return queue_data.queue if queue_data else None\n\n    @api_command(\"player_queues/playback_profile\", required_scope=Scope.QUEUES_READ)\n    async def get_playback_profile(self, queue_id: str) -> dict[str, str | None]:\n        \"\"\"Return a viewer-authorized library label, never an account identifier.\"\"\"\n        self._check_player_permission(queue_id)\n        if (data := self._queue_data.get(queue_id)) is None:\n            raise PlayerUnavailableError(\"Queue is not available\")\n        if data.profile_committing:\n            return {\"status\": \"unknown\", \"display_name\": None}\n        if not data.queue.active:\n            return {\"status\": \"external\", \"display_name\": None}\n        if not data.items:\n            return {\"status\": \"empty\", \"display_name\": None}\n        if data.userid is None:\n            return {\n                \"status\": \"shared\" if data.playback_profile_known else \"unknown\",\n                \"display_name\": None,\n            }\n        owner_id = data.userid\n        owner = await self.mass.webserver.auth.get_user(owner_id)\n        if (\n            self._queue_data.get(queue_id) is not data\n            or data.userid != owner_id\n            or not data.items\n            or not data.queue.active\n            or data.profile_committing\n        ):\n            return {\"status\": \"unknown\", \"display_name\": None}\n        if owner is None:\n            return {\"status\": \"unknown\", \"display_name\": None}\n        viewer = get_current_user()\n        if viewer is None or (\n            viewer.user_id != owner.user_id and not has_scope(viewer, Scope.USERS_READ)\n        ):\n            return {\"status\": \"private\", \"display_name\": None}\n        # Never fall back to username: it may be an email address or internal account ID.\n        if (\n            not owner.display_name\n            or not owner.display_name.strip()\n            or owner.display_name.strip() == owner.user_id\n            or re.search(r\"\\S+@\\S+\\.\\S+\", owner.display_name)\n        ):\n            return {\"status\": \"unknown\", \"display_name\": None}\n        return {\"status\": \"named\", \"display_name\": owner.display_name}\n"
+        ],
+        [
+          "        queue = self._queue_data[queue_id].queue\n        self.mass.streams.audio_processing.clear(queue_id)\n",
+          "        queue = self._queue_data[queue_id].queue\n        self._queue_data[queue_id].userid = None\n        self._queue_data[queue_id].playback_profile_known = False\n        self.mass.streams.audio_processing.clear(queue_id)\n"
+        ]
+      ]
+    },
+    "controllers/player_queues/state.py": {
+      "before": "9b133f7ed94fa026e5c5cb1747bdf1b39acf8220250caba905cf6b8f6ea88104",
+      "after": "b0d520c91390397d1f48bcb91d33c1a8d29e564c87afe1ac721633815eaab57b",
+      "edits": [
+        [
+          "    userid: str | None = None\n",
+          "    userid: str | None = None\n    # Distinguishes confirmed anonymous/shared playback from an unattributed legacy queue.\n    playback_profile_known: bool = False\n"
+        ],
+        [
+          "    transitioning: bool = False\n",
+          "    transitioning: bool = False\n    profile_committing: bool = False\n"
+        ],
+        [
+          "            \"userid\": self.userid,\n",
+          "            \"userid\": self.userid,\n            \"playback_profile_known\": self.playback_profile_known,\n"
+        ],
+        [
+          "            userid=state_data.get(\"userid\"),\n",
+          "            userid=state_data.get(\"userid\"),\n            playback_profile_known=state_data.get(\n                \"playback_profile_known\", bool(state_data.get(\"userid\"))\n            ),\n"
+        ]
+      ]
+    },
+    "controllers/player_queues/queue_loader.py": {
+      "before": "26575b4a6fce74435747d24992204e9027bb797bbea8a5740db831439443c8ba",
+      "after": "3d87f3e72fbcca874622c8edb0145114e64f77ecdb0eb6fefe2fa72de0f6190c",
+      "edits": [
+        [
+          "from contextlib import suppress\n",
+          "from contextlib import suppress\nfrom copy import copy, deepcopy\nfrom dataclasses import replace\n"
+        ],
+        [
+          "from music_assistant_models.errors import (\n",
+          "from music_assistant_models.errors import (\n    InsufficientPermissions,\n"
+        ],
+        [
+          "from music_assistant.controllers.player_queues.managed_pool import gate_tracks\n",
+          "from music_assistant.controllers.player_queues.managed_pool import ManagedPool, gate_tracks\nfrom music_assistant.controllers.player_queues.playback_profile import (\n    catalogue_context,\n    catalogue_uri,\n    common_providers,\n    queue_transaction,\n    require_catalogue_access,\n)\n"
+        ],
+        [
+          "    from music_assistant.controllers.player_queues.state import PlayerQueueData\n",
+          "    from music_assistant.controllers.player_queues.controller import PlayerQueuesController\n    from music_assistant.controllers.player_queues.state import PlayerQueueData\n"
+        ],
+        [
+          "            # Replace is exempt: it swaps the whole queue below without ever emptying it.\n",
+          "            # Replace is exempt: it swaps the whole queue below without ever emptying it.\n            data = self._queue_data[queue_id]\n            profile = data.userid, data.playback_profile_known\n"
+        ],
+        [
+          "            self._clear(queue_id, skip_stop=True)\n",
+          "            self._clear(queue_id, skip_stop=True)\n            data.userid, data.playback_profile_known = profile\n"
+        ],
+        [
+          "        \"\"\"Handle play media without acquiring the queue lock.\"\"\"\n",
+          "        \"\"\"Resolve a request and commit its queue/profile together under the playback lock.\"\"\"\n        if (data := self._queue_data.get(queue_id)) is None:\n            raise PlayerUnavailableError(f\"Queue {queue_id} is not available\")\n        materialized = getattr(self._managed_pool, \"_materialized\", None)\n        pool_before = (\n            deepcopy(materialized.get(queue_id, {})) if isinstance(materialized, dict) else None\n        )\n        try:\n            with queue_transaction(data):\n                await self._resolve_and_enqueue_media(\n                    queue_id,\n                    media,\n                    option,\n                    radio_mode,\n                    start_item,\n                    sort_by,\n                    start_from_beginning,\n                    shuffle,\n                )\n        except BaseException:\n            if isinstance(materialized, dict) and pool_before is not None:\n                materialized[queue_id] = pool_before\n            raise\n        finally:\n            data.profile_committing = False\n\n    async def _resolve_and_enqueue_media(\n        self,\n        queue_id: str,\n        media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],\n        option: QueueOption | None = None,\n        radio_mode: bool = False,\n        start_item: PlayableMediaItemType | str | None = None,\n        sort_by: str | None = None,\n        start_from_beginning: bool = False,\n        shuffle: bool | None = None,\n    ) -> None:\n        \"\"\"Handle play media without acquiring the queue lock.\"\"\"\n"
+        ],
+        [
+          "        # cancel any pending play_index calls for this queue to prevent conflicts\n        self.mass.cancel_timer(f\"queue_play_index_{queue_id}\")\n        self._set_transitioning(queue_id, False)\n",
+          ""
+        ],
+        [
+          "        playback_user = get_current_user()\n",
+          "        playback_user = get_current_user()\n        requester = playback_user\n"
+        ],
+        [
+          "        playback_userid = playback_user.user_id if playback_user else None\n",
+          "        playback_userid = playback_user.user_id if playback_user else None\n        profile_settled = False\n        profile_known = True\n"
+        ],
+        [
+          "        already_dynamic = queue.is_dynamic and option in (QueueOption.ADD, QueueOption.NEXT)\n",
+          "        already_dynamic = (\n            bool(queue_data.items)\n            and queue.is_dynamic\n            and option in (QueueOption.ADD, QueueOption.NEXT)\n        )\n"
+        ],
+        [
+          "        shuffle_settled = False\n",
+          "        shuffle_settled = False\n        container_credits: list[MediaItemType] = []\n"
+        ],
+        [
+          "                        media_item = await self.mass.music.get_item_by_uri(item)\n",
+          "                        uri = await catalogue_uri(\n                            self.mass, item, common_providers(requester, None)\n                        )\n                        media_item = await self.mass.music.get_item_by_uri(uri)\n"
+        ],
+        [
+          "                        media_item = await self.mass.music.get_item_by_uri(media_item.uri)\n",
+          "                        uri = await catalogue_uri(\n                            self.mass, media_item.uri, common_providers(requester, None)\n                        )\n                        media_item = await self.mass.music.get_item_by_uri(uri)\n"
+        ],
+        [
+          "                        already_dynamic = queue.is_dynamic and option in (\n",
+          "                        already_dynamic = (\n                            bool(queue_data.items)\n                            and queue.is_dynamic\n                            and option\n                            in (\n                                QueueOption.ADD,\n                                QueueOption.NEXT,\n                            )\n                        )\n\n                    if not profile_settled:\n                        if queue_data.items and option in (\n"
+        ],
+        [
+          "                            QueueOption.NEXT,\n                        )\n",
+          "                            QueueOption.NEXT,\n                            QueueOption.REPLACE_NEXT,\n                        ):\n                            playback_userid = queue_data.userid\n                            profile_known = (\n                                queue_data.playback_profile_known or playback_userid is not None\n                            )\n                            if playback_userid is None:\n                                playback_user = None\n                            elif requester is None or requester.user_id != playback_userid:\n                                playback_user = await self.mass.webserver.auth.get_user(\n                                    playback_userid\n                                )\n                                if playback_user is None:\n                                    raise InsufficientPermissions(\n                                        \"The playback library is no longer available. \"\n                                        \"Start new playback to choose a library.\"\n                                    )\n                        profile_settled = True\n                    allowed = common_providers(requester, playback_user)\n                    # Restrictive users must not supply forged library/provider mappings as an\n                    # object. Resolve authoritative metadata through an eligible concrete instance.\n                    if allowed is not None and media_item.uri is not None:\n                        uri = await catalogue_uri(self.mass, media_item.uri, allowed)\n                        with catalogue_context(requester, playback_user):\n                            media_item = await self.mass.music.get_item_by_uri(uri)\n                    media_item = require_catalogue_access(media_item, allowed)\n"
+        ],
+        [
+          "                        self.mass.create_task(\n                            self.mass.music.mark_item_played(\n                                media_item,\n                                userid=playback_userid,\n                                queue_id=queue_id,\n                                user_initiated=True,\n                            )\n                        )\n",
+          "                        container_credits.append(media_item)\n"
+        ],
+        [
+          "                        resolved_items = await self._media_resolver._resolve_media_items(\n                            media_item,\n                            start_item_uri,\n                            userid=playback_userid,\n                            queue_id=queue_id,\n                            sort_by=sort_by,\n                            start_from_beginning=start_from_beginning,\n                            # under shuffle \"start here and play forward\" has no meaning, so keep the\n                            # whole playlist/album (chosen track first) instead of dropping everything\n                            # before it - the chosen track is pinned in front of the shuffled rest\n                            keep_preceding_items=keep_preceding_items,\n                        )\n",
+          "                        with catalogue_context(requester, playback_user):\n                            resolved_items = await self._media_resolver._resolve_media_items(\n                                media_item,\n                                start_item_uri,\n                                userid=playback_userid,\n                                queue_id=queue_id,\n                                sort_by=sort_by,\n                                start_from_beginning=start_from_beginning,\n                                keep_preceding_items=keep_preceding_items,\n                                defer_history=True,\n                                deferred_credits=container_credits,\n                            )\n                        resolved_items = [\n                            require_catalogue_access(resolved, allowed)\n                            for resolved in resolved_items\n                        ]\n"
+        ],
+        [
+          "                # a mapping stored with zero channels makes the quality sort divide by zero\n",
+          "                # a mapping stored with zero channels makes the quality sort divide by zero\n                except InsufficientPermissions:\n                    # A restricted member rejects the entire batch, not a partial enqueue.\n                    raise\n"
+        ],
+        [
+          "        # the request resolved in time, so the queue plays for this user from here on\n",
+          "        queue_items: list[QueueItem] = [\n            build_queue_item(queue_id, cast(\"PlayableMediaItemType\", item))\n            for item in media_items\n            if item and item.available\n        ]\n        if not queue_items and not source_items:\n            raise MediaNotFoundError(\"No playable items found\", translation_key=\"no_playable_items\")\n        proposed_sources = (\n            queue_data.source_items + source_items\n            if queue_data.items and option in (QueueOption.ADD, QueueOption.NEXT)\n            else source_items\n        )\n        if not queue_items and not has_dynamic_source(proposed_sources):\n            raise MediaNotFoundError(\"No playable items found\", translation_key=\"no_playable_items\")\n\n        prepared_pool = None\n        if has_dynamic_source(proposed_sources) and (\n            option not in (QueueOption.ADD, QueueOption.NEXT) or source_items\n        ):\n            # Provider/recency failures must not truncate the live tail or change ownership.\n            async with play_request_deadline(self.translation_owner):\n                with catalogue_context(requester, playback_user):\n                    for source in (\n                        source_items\n                        if (\n                            allowed is not None\n                            or (queue_data.items and option in (QueueOption.ADD, QueueOption.NEXT))\n                        )\n                        else ()\n                    ):\n                        candidates = (\n                            await self.get_dynamic_source_tracks(source)\n                            if is_dynamic_source(source)\n                            else await self.get_tracks_for_playback(source)\n                        )\n                        for candidate in candidates:\n                            require_catalogue_access(candidate, allowed)\n                        if not any(candidate.available for candidate in candidates):\n                            raise MediaNotFoundError(\n                                \"No playable items found\", translation_key=\"no_playable_items\"\n                            )\n                    prepared_pool = await self._prepare_dynamic_mode(\n                        queue_id, option, proposed_sources, playback_userid\n                    )\n                    prepared_tracks, _, _ = prepared_pool\n                    prepared_tracks[:] = [\n                        cast(\"Track\", require_catalogue_access(track, allowed))\n                        for track in prepared_tracks\n                    ]\n\n        # Ownership, seeds and sources are committed only after the whole batch is valid.\n        if self._queue_data.get(queue_id) is not queue_data:\n            raise PlayerUnavailableError(\"Queue changed while resolving playback\")\n        queue_data.profile_committing = True\n        self.mass.cancel_timer(f\"queue_play_index_{queue_id}\")\n        self._set_transitioning(queue_id, False)\n"
+        ],
+        [
+          "        if reset_enqueued:\n",
+          "        queue_data.playback_profile_known = profile_known\n        if reset_enqueued or not queue_data.items:\n"
+        ],
+        [
+          "        replace_sources = option not in (QueueOption.ADD, QueueOption.NEXT)\n",
+          "        replace_sources = not queue_data.items or option not in (QueueOption.ADD, QueueOption.NEXT)\n"
+        ],
+        [
+          "                await self._enter_dynamic_mode(queue_id, option)\n",
+          "                with catalogue_context(requester, playback_user):\n                    assert prepared_pool is not None\n                    prepared_tracks, staged_data, staged_pool = prepared_pool\n                    self.store_sources(queue, staged_data.source_items)\n                    self._managed_pool._materialized[queue_id] = staged_pool._materialized.get(\n                        queue_id, {}\n                    )\n                    await self._enter_dynamic_mode(queue_id, option, prepared_tracks)\n"
+        ],
+        [
+          "            if not media_items:\n",
+          "            if not media_items:\n                for container in container_credits:\n                    self.mass.create_task(\n                        self.mass.music.mark_item_played(\n                            container,\n                            userid=playback_userid,\n                            queue_id=queue_id,\n                            user_initiated=True,\n                        )\n                    )\n                self.signal_update(queue_id)\n"
+        ],
+        [
+          "\n        # only add valid/available items\n        queue_items: list[QueueItem] = [\n            build_queue_item(queue_id, cast(\"PlayableMediaItemType\", x))\n            for x in media_items\n            if x and x.available\n        ]\n\n        if not queue_items:\n            raise MediaNotFoundError(\"No playable items found\", translation_key=\"no_playable_items\")\n",
+          "            queue_items = [\n                build_queue_item(queue_id, cast(\"PlayableMediaItemType\", item))\n                for item in media_items\n                if item.available\n            ]\n"
+        ],
+        [
+          "            queue_id, queue_items, option, pin_first=start_item is not None\n        )\n",
+          "            queue_id, queue_items, option, pin_first=start_item is not None\n        )\n        # An ended queue's mechanical clear must not erase the freshly committed profile.\n        queue_data.userid = playback_userid\n        queue_data.playback_profile_known = profile_known\n        for container in container_credits:\n            self.mass.create_task(\n                self.mass.music.mark_item_played(\n                    container, userid=playback_userid, queue_id=queue_id, user_initiated=True\n                )\n            )\n        self.signal_update(queue_id)\n"
+        ],
+        [
+          "    async def _enter_dynamic_mode(self, queue_id: str, option: QueueOption | None) -> None:\n",
+          "    async def _prepare_dynamic_mode(\n        self,\n        queue_id: str,\n        option: QueueOption | None,\n        sources: list[MediaItemType],\n        userid: str | None,\n    ) -> tuple[list[Track], PlayerQueueData, ManagedPool]:\n        \"\"\"Resolve a pool against isolated queue/deque state before committing a play request.\"\"\"\n        data = self._queue_data[queue_id]\n        staged = copy(self)\n        staged_data = replace(\n            data,\n            queue=copy(data.queue),\n            items=list(data.items),\n            source_items=list(sources),\n            userid=userid,\n        )\n        staged_data.queue.extra_attributes = dict(data.queue.extra_attributes)\n        staged_data.queue.sources = list(data.queue.sources)\n        staged._queue_data = {**self._queue_data, queue_id: staged_data}\n        staged_pool = copy(self._managed_pool)\n        staged_pool.queues = cast(\"PlayerQueuesController\", staged)\n        staged_pool._materialized = {\n            **self._managed_pool._materialized,\n            queue_id: deepcopy(self._managed_pool._materialized.get(queue_id, {})),\n        }\n        staged._managed_pool = staged_pool\n        if option not in (QueueOption.ADD, QueueOption.NEXT):\n            base = committed_index(data.queue)\n            insert_at = 0 if option == QueueOption.REPLACE or base is None else base + 1\n            staged_data.items = staged_data.items[:insert_at]\n        staged_data.queue.items = len(staged_data.items)\n        tracks = await staged_pool.fill(queue_id, is_initial=False)\n        if not tracks and not (option in (QueueOption.ADD, QueueOption.NEXT) and staged_data.items):\n            raise MediaNotFoundError(\"No playable items found\", translation_key=\"no_playable_items\")\n        return tracks, staged_data, staged_pool\n\n    async def _enter_dynamic_mode(\n        self,\n        queue_id: str,\n        option: QueueOption | None,\n        prepared_tracks: list[Track] | None = None,\n    ) -> None:\n"
+        ],
+        [
+          "            current/buffered track, or from the front of an idle/empty queue).\n",
+          "            current/buffered track, or from the front of an idle/empty queue).\n        :param prepared_tracks: Already validated pool batch, preserving existing entries on additions.\n"
+        ],
+        [
+          "        insert_at = 0 if base_index is None else base_index + 1\n",
+          "        insert_at = 0 if base_index is None else base_index + 1\n        if prepared_tracks is not None and option in (QueueOption.ADD, QueueOption.NEXT):\n            insert_at = len(queue_data.items)\n            if not prepared_tracks:\n                return\n"
+        ],
+        [
+          "            pool_tracks = await self._managed_pool.fill(queue_id, is_initial=False)\n",
+          "            pool_tracks = (\n                prepared_tracks\n                if prepared_tracks is not None\n                else await self._managed_pool.fill(queue_id, is_initial=False)\n            )\n"
+        ]
+      ]
+    },
+    "controllers/player_queues/media_resolver.py": {
+      "before": "5ccce3ce37a644ee665ff3c96a049f1669a5eeaac09a64a4effe75cd72c96687",
+      "after": "a2e5d78498c59896ac6463e407995810377bd589c7e886ee3f1c78625363b690",
+      "edits": [
+        [
+          "    ) -> list[MediaItemType]:\n",
+          "        defer_history: bool = False,\n        deferred_credits: list[MediaItemType] | None = None,\n    ) -> list[MediaItemType]:\n"
+        ],
+        [
+          "            start_item first.\n",
+          "            start_item first.\n        :param defer_history: Let the queue transaction credit containers only after validation.\n        :param deferred_credits: Collector for container history after a successful queue commit.\n"
+        ],
+        [
+          "            self._mark_container_played(media_item, playlist_tracks, userid, queue_id)\n",
+          "            if not defer_history:\n                self._mark_container_played(media_item, playlist_tracks, userid, queue_id)\n            elif deferred_credits is not None and playlist_tracks:\n                deferred_credits.append(media_item)\n"
+        ],
+        [
+          "            self._mark_container_played(media_item, artist_items, userid, queue_id)\n",
+          "            if not defer_history:\n                self._mark_container_played(media_item, artist_items, userid, queue_id)\n            elif deferred_credits is not None and artist_items:\n                deferred_credits.append(media_item)\n"
+        ],
+        [
+          "            self._mark_container_played(media_item, genre_tracks, userid, queue_id)\n",
+          "            if not defer_history:\n                self._mark_container_played(media_item, genre_tracks, userid, queue_id)\n            elif deferred_credits is not None and genre_tracks:\n                deferred_credits.append(media_item)\n"
+        ],
+        [
+          "            self._mark_container_played(media_item, episodes, userid, queue_id)\n",
+          "            if not defer_history:\n                self._mark_container_played(media_item, episodes, userid, queue_id)\n            elif deferred_credits is not None and episodes:\n                deferred_credits.append(media_item)\n"
+        ],
+        [
+          "            return list(await self._get_folder_tracks(media_item))\n",
+          "            return list(\n                await self._get_folder_tracks(\n                    media_item,\n                    userid=userid,\n                    queue_id=queue_id,\n                    defer_history=defer_history,\n                    deferred_credits=deferred_credits,\n                )\n            )\n"
+        ],
+        [
+          "    async def _get_folder_tracks(self, folder: BrowseFolder) -> list[Track]:\n",
+          "    async def _get_folder_tracks(\n        self,\n        folder: BrowseFolder,\n        userid: str | None = None,\n        queue_id: str | None = None,\n        defer_history: bool = False,\n        deferred_credits: list[MediaItemType] | None = None,\n    ) -> list[Track]:\n"
+        ],
+        [
+          "                resolved = await self._resolve_media_items(item)\n",
+          "                resolved = await self._resolve_media_items(\n                    item,\n                    userid=userid,\n                    queue_id=queue_id,\n                    defer_history=defer_history,\n                    deferred_credits=deferred_credits,\n                )\n"
+        ]
+      ]
+    },
+    "controllers/player_queues/playback_profile.py": {
+      "before": null,
+      "after": "ffa187c5eb16a30feea39da5793b24966a20879ef80aae0194e18e233f4c00fa",
+      "content": "\"\"\"Private playback attribution and the intersection of two catalogue permissions.\"\"\"\n\nfrom __future__ import annotations\n\nfrom contextlib import contextmanager\nfrom copy import copy\nfrom dataclasses import fields, replace\nfrom typing import TYPE_CHECKING, overload\nfrom urllib.parse import unquote\n\nfrom music_assistant_models.enums import MediaType\nfrom music_assistant_models.errors import InsufficientPermissions\nfrom music_assistant_models.media_items import BrowseFolder\n\nfrom music_assistant.controllers.webserver.helpers.auth_middleware import (\n    get_impersonated_user,\n    set_impersonated_user,\n)\nfrom music_assistant.helpers.uri import create_uri, parse_uri\n\nif TYPE_CHECKING:\n    from collections.abc import Iterator\n\n    from music_assistant_models.auth import User\n    from music_assistant_models.media_items import MediaItemType\n\n    from music_assistant import MusicAssistant\n    from music_assistant.controllers.player_queues.state import PlayerQueueData\n\n\nasync def catalogue_uri(\n    mass: MusicAssistant, uri: str, allowed: set[str] | None, _depth: int = 0\n) -> str:\n    \"\"\"Bind a domain URI to an eligible concrete instance before contacting a provider.\"\"\"\n    if allowed is None:\n        return uri\n    media_type, provider, item_id = await parse_uri(uri)\n    if provider == \"radio_playlist\" and media_type == MediaType.PLAYLIST:\n        # This built-in plugin is a virtual container, not a provider account. Its seed\n        # and generated leaves still have to satisfy the same catalogue intersection.\n        if _depth >= 4:\n            raise InsufficientPermissions(\"Nested playback mixes cannot be resolved safely.\")\n        seed_uri = await catalogue_uri(mass, unquote(item_id), allowed, _depth + 1)\n        return create_uri(media_type, provider, seed_uri)\n    if provider in (\"library\", \"builtin\") or provider in allowed:\n        return uri\n    candidates = [\n        candidate\n        for candidate in mass.providers\n        if candidate.domain == provider and candidate.instance_id in allowed and candidate.available\n    ]\n    if not candidates:\n        raise InsufficientPermissions(\n            \"This provider is not available to both you and the playback library.\"\n        )\n    return create_uri(media_type, candidates[0].instance_id, item_id)\n\n\ndef common_providers(requester: User | None, owner: User | None) -> set[str] | None:\n    \"\"\"Return the allowed intersection; None is unrestricted, an empty set denies all.\"\"\"\n    filters = [\n        set(user.provider_filter) for user in (requester, owner) if user and user.provider_filter\n    ]\n    return set.intersection(*filters) if filters else None\n\n\n@overload\ndef require_catalogue_access(item: MediaItemType, allowed: set[str] | None) -> MediaItemType: ...\n\n\n@overload\ndef require_catalogue_access(item: BrowseFolder, allowed: set[str] | None) -> BrowseFolder: ...\n\n\ndef require_catalogue_access(\n    item: MediaItemType | BrowseFolder, allowed: set[str] | None\n) -> MediaItemType | BrowseFolder:\n    \"\"\"Check an item and constrain its playback mappings without mutating cached metadata.\"\"\"\n    if allowed is None:\n        return item\n    if item.provider == \"radio_playlist\" and item.media_type == MediaType.PLAYLIST:\n        return item\n    if isinstance(item, BrowseFolder):\n        if item.provider not in allowed:\n            raise InsufficientPermissions(\n                \"This folder is not available to both you and the playback library.\"\n            )\n        return item\n    mappings = item.provider_mappings\n    if item.provider == \"library\":\n        eligible = {mapping for mapping in mappings or () if mapping.provider_instance in allowed}\n        if not eligible:\n            raise InsufficientPermissions(\n                \"This item is not available to both you and the playback library.\"\n            )\n        result = copy(item)\n        result.provider_mappings = eligible\n        return result\n    # Direct provider items must not be made eligible merely by a different library mapping.\n    if item.provider not in allowed and item.provider != \"builtin\":\n        raise InsufficientPermissions(\n            \"This provider is not available to both you and the playback library.\"\n        )\n    if mappings:\n        result = copy(item)\n        result.provider_mappings = {\n            mapping\n            for mapping in mappings\n            if mapping.provider_instance in allowed or mapping.provider_instance == \"builtin\"\n        }\n        return result\n    return item\n\n\n@contextmanager\ndef catalogue_context(requester: User | None, owner: User | None) -> Iterator[None]:\n    \"\"\"Narrow catalogue resolution without granting impersonation or another user's role.\"\"\"\n    allowed = common_providers(requester, owner)\n    previous = get_impersonated_user()\n    if requester is not None:\n        # Keep the caller's identity, role and player permissions. Only catalogue access is\n        # narrowed; selection preferences follow the playback profile. An empty provider_filter\n        # means unrestricted in MA, so a deny-all intersection needs a non-existent instance.\n        effective = replace(\n            requester,\n            provider_filter=(sorted(allowed) if allowed else [\"__no_shared_catalogue__\"])\n            if allowed is not None\n            else [],\n            preferences=owner.preferences if owner else requester.preferences,\n        )\n    elif owner is not None:\n        effective = owner\n    else:\n        effective = None\n    set_impersonated_user(effective)\n    try:\n        yield\n    finally:\n        set_impersonated_user(previous)\n\n\n@contextmanager\ndef queue_transaction(data: PlayerQueueData) -> Iterator[None]:\n    \"\"\"Restore in-memory queue metadata if committing a validated request fails.\"\"\"\n    queue = data.queue\n    queue_before = {\n        field.name: copy(value) if isinstance(value, (list, dict, set)) else value\n        for field in fields(queue)\n        for value in [getattr(queue, field.name)]\n    }\n    data_before = {\n        field.name: copy(value) if isinstance(value, (list, dict, set)) else value\n        for field in fields(data)\n        if field.name != \"queue\"\n        for value in [getattr(data, field.name)]\n    }\n    try:\n        yield\n    except BaseException:\n        for name, value in queue_before.items():\n            setattr(queue, name, value)\n        for name, value in data_before.items():\n            setattr(data, name, value)\n        raise\n"
+    }
+  }
+}

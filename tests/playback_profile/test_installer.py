@@ -1,0 +1,115 @@
+"""Guarded local candidate export; no live server or external network access."""
+
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+APP = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
+INSTALLER = runpy.run_path(str(APP / "install_playback_profile.py"))
+BUILDER = runpy.run_path(str(APP / "playback_profile_frontend/build.py"))
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+class InstallerTests(unittest.TestCase):
+    def fixture(self, directory):
+        root = Path(directory)
+        (root / "existing.py").write_text("VALUE = 1\n")
+        manifest = {
+            "files": {
+                "existing.py": {
+                    "before": sha(b"VALUE = 1\n"),
+                    "after": sha(b"VALUE = 2\n"),
+                    "edits": [["VALUE = 1\n", "VALUE = 2\n"]],
+                },
+                "new.py": {
+                    "before": None,
+                    "after": sha(b"NEW = True\n"),
+                    "content": "NEW = True\n",
+                },
+            },
+        }
+        path = root / "manifest.json"
+        path.write_text(json.dumps(manifest))
+        return root, path, manifest
+
+    def test_validates_existing_and_new_files_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, manifest, _data = self.fixture(directory)
+            result = INSTALLER["transform"](root, manifest)
+            self.assertEqual(result[root / "existing.py"], b"VALUE = 2\n")
+            self.assertEqual(result[root / "new.py"], b"NEW = True\n")
+            self.assertEqual((root / "existing.py").read_text(), "VALUE = 1\n")
+            self.assertFalse((root / "new.py").exists())
+
+    def test_refuses_input_output_and_syntax_mismatches_before_any_write(self):
+        for fault in ("input", "output", "syntax", "anchor"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                root, path, manifest = self.fixture(directory)
+                record = manifest["files"]["existing.py"]
+                if fault == "input":
+                    (root / "existing.py").write_text("VALUE = 0\n")
+                elif fault == "output":
+                    record["after"] = "0" * 64
+                elif fault == "syntax":
+                    record["edits"][0][1] = "VALUE = (\n"
+                    record["after"] = sha(b"VALUE = (\n")
+                else:
+                    record["edits"][0][0] = "MISSING"
+                path.write_text(json.dumps(manifest))
+                before = (root / "existing.py").read_bytes()
+                with self.assertRaises((RuntimeError, SyntaxError)):
+                    INSTALLER["transform"](root, path)
+                self.assertEqual((root / "existing.py").read_bytes(), before)
+                self.assertFalse((root / "new.py").exists())
+
+    def test_duplicate_install_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, manifest, _data = self.fixture(directory)
+            for path, raw in INSTALLER["transform"](root, manifest).items():
+                path.write_bytes(raw)
+            with self.assertRaises(RuntimeError):
+                INSTALLER["transform"](root, manifest)
+
+    def test_candidate_scope_and_frozen_frontend_patch_are_explicit(self):
+        manifest = json.loads((APP / "playback_profile.json").read_text())
+        self.assertEqual(manifest["base_release"], "2.10.14-alarmclock.12")
+        self.assertEqual(set(manifest["files"]), {
+            "controllers/player_queues/" + name for name in (
+                "base.py", "controller.py", "state.py", "media_resolver.py",
+                "queue_loader.py", "playback_profile.py",
+            )
+        })
+        frontend = APP / "playback_profile_frontend"
+        inputs = json.loads((frontend / "manifest.json").read_text())
+        self.assertEqual(inputs["source_tag"], "2.17.297.post4")
+        self.assertEqual(sha((frontend / "playback-profile.patch").read_bytes()), inputs["patch_sha256"])
+        self.assertIn("pnpm-lock.yaml", inputs["build_inputs"])
+
+    def test_frontend_rejects_modified_and_injected_unchanged_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            source = root / "src/original.ts"
+            source.write_bytes(b"export const value = 1;\n")
+            manifest = {
+                "source_files": {"src/original.ts": sha(source.read_bytes())},
+                "files": {}, "build_inputs": {},
+            }
+            BUILDER["verify"](root, manifest, "after")
+            source.write_bytes(b"export const value = 2;\n")
+            with self.assertRaises(ValueError):
+                BUILDER["verify"](root, manifest, "after")
+            source.write_bytes(b"export const value = 1;\n")
+            (root / "src/injected.ts").write_bytes(b"export const extra = true;\n")
+            with self.assertRaises(ValueError):
+                BUILDER["verify"](root, manifest, "after")
+
+
+if __name__ == "__main__":
+    unittest.main()

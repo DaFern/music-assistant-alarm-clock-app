@@ -1,0 +1,441 @@
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,7 +5,7 @@
+ [project]
+ name         = "music-assistant-frontend"
+ # The version is set by GH action on release
+-version = "0.0.0"
++version = "2.17.297.post4+alarmclock.profile1"
+ license      = "Apache-2.0"
+ description  = "The Music Assistant frontend"
+ readme       = "README.md"
+--- /dev/null
++++ b/src/composables/playbackLibrary.ts
+@@ -0,0 +1,112 @@
++import { createSharedComposable } from "@vueuse/core";
++import { computed, onScopeDispose, shallowRef, watch } from "vue";
++import api from "@/plugins/api";
++import { EventType, type EventMessage } from "@/plugins/api/interfaces";
++import { store } from "@/plugins/store";
++import { resolveExternalSource } from "./externalSource";
++
++export interface PlaybackProfile {
++  status: "named" | "private" | "shared" | "external" | "unknown" | "empty";
++  display_name: string | null;
++}
++
++// Both player views share one authorized read and one set of subscriptions. Nothing is
++// persisted or keyed only by queue: a viewer/session change invalidates the name immediately.
++export const usePlaybackLibrary = createSharedComposable(() => {
++  const profile = shallowRef<PlaybackProfile>();
++  let generation = 0;
++  let disposed = false;
++
++  const refresh = async () => {
++    const request = ++generation;
++    profile.value = undefined;
++    // Coalesce the item/base events and reactive field updates from one server update.
++    await Promise.resolve();
++    if (disposed || request !== generation) return;
++    const queue = store.activePlayerQueue;
++    if (
++      !store.apiInitialized ||
++      api.transportState.value !== "connected" ||
++      !queue?.active ||
++      !queue.items
++    )
++      return;
++    try {
++      const response = await api.getPlaybackProfile(queue.queue_id);
++      if (!disposed && request === generation) profile.value = response;
++    } catch {
++      // Old servers, denied reads and transport failures must never leave a previous name.
++    }
++  };
++
++  watch(
++    () => [
++      store.activePlayerId,
++      store.activePlayerQueue?.queue_id,
++      store.activePlayerQueue?.active,
++      store.activePlayerQueue?.items,
++      store.activePlayer?.active_source,
++      store.activePlayer?.powered,
++      store.currentUser,
++      store.apiInitialized,
++      store.apiInitialized ? api.transportState.value : undefined,
++    ],
++    refresh,
++    { immediate: true, deep: true, flush: "sync" },
++  );
++
++  watch(
++    () => store.apiInitialized,
++    (initialized, _previous, onCleanup) => {
++      if (!initialized) return;
++      const unsubscribe = api.subscribe_multi(
++        [
++          EventType.QUEUE_UPDATED,
++          EventType.QUEUE_ITEMS_UPDATED,
++          EventType.AUTH_SESSION,
++        ],
++        (event: EventMessage) => {
++          if (
++            event.event === EventType.AUTH_SESSION ||
++            event.object_id === store.activePlayerQueue?.queue_id
++          )
++            void refresh();
++        },
++      );
++      // Account names/visibility can change without a playback event.
++      const timer = setInterval(refresh, 30_000);
++      onCleanup(() => {
++        unsubscribe();
++        clearInterval(timer);
++      });
++    },
++    { immediate: true },
++  );
++  onScopeDispose(() => {
++    disposed = true;
++    generation++;
++    profile.value = undefined;
++  });
++
++  const libraryName = computed(() => {
++    if (resolveExternalSource(store.activePlayer, store.activePlayerQueue))
++      return "External";
++    const queue = store.activePlayerQueue;
++    if (queue?.active && !queue.items) return "None";
++    const value = profile.value;
++    if (value?.status === "named" && value.display_name?.trim()) {
++      return value.display_name;
++    }
++    return (
++      {
++        private: "Private",
++        shared: "Shared",
++        external: "External",
++        empty: "None",
++        unknown: "Unknown",
++        named: "Unknown",
++      }[value?.status ?? "unknown"] ?? "Unknown"
++    );
++  });
++  return { libraryName };
++});
+--- /dev/null
++++ b/src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue
+@@ -0,0 +1,33 @@
++<template>
++  <div
++    v-if="store.activePlayer && store.activePlayer.powered !== false"
++    class="playback-library-label"
++    :title="label"
++    :aria-label="label"
++    role="status"
++  >
++    {{ label }}
++  </div>
++</template>
++
++<script setup lang="ts">
++import { computed } from "vue";
++import { store } from "@/plugins/store";
++import { usePlaybackLibrary } from "@/composables/playbackLibrary";
++
++const { libraryName } = usePlaybackLibrary();
++const label = computed(() => `Library: ${libraryName.value}`);
++</script>
++
++<style scoped>
++.playback-library-label {
++  display: block;
++  min-width: 0;
++  max-width: 100%;
++  overflow: hidden;
++  white-space: nowrap;
++  text-overflow: ellipsis;
++  font-size: 0.75rem;
++  line-height: 1.25;
++}
++</style>
+--- a/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
++++ b/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
+@@ -183,6 +183,7 @@
+           plain
+           class="player-track-source"
+         />
++        <PlaybackLibraryLabel />
+       </div>
+     </template>
+   </v-list-item>
+@@ -208,6 +209,7 @@
+ import { useNowPlayingSource } from "@/composables/nowPlayingSource";
+ import NowPlayingSourceBadge from "./NowPlayingSourceBadge.vue";
+ import PlayerFullscreen from "./PlayerFullscreen.vue";
++import PlaybackLibraryLabel from "./PlaybackLibraryLabel.vue";
+ 
+ const marqueeSync = new MarqueeTextSync();
+ const { getPreference } = useUserPreferences();
+--- a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
++++ b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
+@@ -101,6 +101,7 @@
+           <div class="main-media-details-track-info">
+             <!-- the external source streaming the media shown below -->
+             <NowPlayingSourceBadge class="main-media-details-source" />
++            <PlaybackLibraryLabel />
+             <!-- player name as title if its powered off-->
+             <v-card-title
+               v-if="store.activePlayer?.powered == false"
+@@ -519,6 +520,7 @@
+ import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
+ import ShuffleBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/ShuffleBtn.vue";
+ import NowPlayingSourceBadge from "@/layouts/default/PlayerOSD/NowPlayingSourceBadge.vue";
++import PlaybackLibraryLabel from "@/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue";
+ import PlayerFullscreenHeaderControls from "@/layouts/default/PlayerOSD/PlayerFullscreenHeaderControls.vue";
+ import PlayerVolume from "@/layouts/default/PlayerOSD/PlayerVolume.vue";
+ import QueueListItem from "@/layouts/default/PlayerOSD/QueueListItem.vue";
+--- a/src/plugins/api/index.ts
++++ b/src/plugins/api/index.ts
+@@ -1634,6 +1634,16 @@
+ 
+   // PlayerQueue related functions/commands
+ 
++  public async getPlaybackProfile(
++    queue_id: string,
++  ): Promise<import("@/composables/playbackLibrary").PlaybackProfile> {
++    return this.sendCommand(
++      "player_queues/playback_profile",
++      { queue_id },
++      { suppressGlobalError: true },
++    );
++  }
++
+   public async getPlayerQueues(): Promise<PlayerQueue[]> {
+     // Get all registered PlayerQueues
+     return this.sendCommand("player_queues/all");
+--- /dev/null
++++ b/tests/composables/playbackLibrary.test.ts
+@@ -0,0 +1,221 @@
++import { effectScope, reactive, ref, type EffectScope } from "vue";
++import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import {
++  EventType,
++  type Player,
++  type PlayerQueue,
++  type User,
++} from "@/plugins/api/interfaces";
++import type { PlaybackProfile } from "@/composables/playbackLibrary";
++
++const storeMock = reactive({
++  apiInitialized: true,
++  activePlayerId: "q1",
++  activePlayer: {
++    player_id: "q1",
++    powered: true,
++    active_source: "q1",
++    source_list: [],
++  } as unknown as Player,
++  activePlayerQueue: { queue_id: "q1", active: true, items: 2 } as
++    | PlayerQueue
++    | undefined,
++  currentUser: { user_id: "viewer-b", role: "user" } as User | undefined,
++});
++const callbacks = new Set<
++  (event: { event: EventType; object_id?: string }) => void
++>();
++const apiMock = {
++  transportState: ref("connected"),
++  getPlaybackProfile: vi.fn<(queue_id: string) => Promise<PlaybackProfile>>(),
++  subscribe_multi: vi.fn((_events, callback) => {
++    callbacks.add(callback);
++    return () => callbacks.delete(callback);
++  }),
++};
++vi.mock("@/plugins/store", () => ({ store: storeMock }));
++vi.mock("@/plugins/api", () => ({ default: apiMock }));
++const { usePlaybackLibrary } = await import("@/composables/playbackLibrary");
++const { default: PlaybackLibraryLabel } =
++  await import("@/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue");
++let scope: EffectScope;
++let wrapper: VueWrapper | undefined;
++
++function useLibrary() {
++  return scope.run(() => usePlaybackLibrary())!;
++}
++function event(type = EventType.QUEUE_UPDATED, object_id = "q1") {
++  for (const callback of callbacks) callback({ event: type, object_id });
++}
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  vi.clearAllMocks();
++  storeMock.apiInitialized = true;
++  storeMock.activePlayerId = "q1";
++  storeMock.activePlayer = {
++    player_id: "q1",
++    powered: true,
++    active_source: "q1",
++    source_list: [],
++  } as unknown as Player;
++  storeMock.activePlayerQueue = {
++    queue_id: "q1",
++    active: true,
++    items: 2,
++  } as PlayerQueue;
++  storeMock.currentUser = { user_id: "viewer-b", role: "user" } as User;
++  apiMock.transportState.value = "connected";
++  apiMock.getPlaybackProfile.mockResolvedValue({
++    status: "named",
++    display_name: "Playback A",
++  });
++  scope = effectScope();
++});
++afterEach(() => {
++  wrapper?.unmount();
++  wrapper = undefined;
++  scope.stop();
++  expect(callbacks.size).toBe(0);
++  vi.useRealTimers();
++});
++
++describe("playback library", () => {
++  it("shares an authorized playback-context read between both views, not the viewer name", async () => {
++    const first = useLibrary();
++    const second = useLibrary();
++    await flushPromises();
++    expect(first.libraryName.value).toBe("Playback A");
++    expect(second.libraryName.value).toBe("Playback A");
++    expect(apiMock.getPlaybackProfile).toHaveBeenCalledExactlyOnceWith("q1");
++    expect(apiMock.subscribe_multi).toHaveBeenCalledTimes(1);
++  });
++
++  it("invalidates immediately on a queue event and uses the authorized refreshed label", async () => {
++    const { libraryName } = useLibrary();
++    await flushPromises();
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "private",
++      display_name: null,
++    });
++    event();
++    expect(libraryName.value).toBe("Unknown");
++    await flushPromises();
++    expect(libraryName.value).toBe("Private");
++  });
++
++  it("ignores updates from a different queue", async () => {
++    useLibrary();
++    await flushPromises();
++    event(EventType.QUEUE_UPDATED, "q2");
++    expect(apiMock.getPlaybackProfile).toHaveBeenCalledTimes(1);
++  });
++
++  it("discards late responses after a player switch", async () => {
++    let finish!: (result: PlaybackProfile) => void;
++    apiMock.getPlaybackProfile.mockImplementationOnce(
++      () =>
++        new Promise((resolve) => {
++          finish = resolve;
++        }),
++    );
++    const { libraryName } = useLibrary();
++    await Promise.resolve();
++    expect(apiMock.getPlaybackProfile).toHaveBeenCalledExactlyOnceWith("q1");
++    storeMock.activePlayerQueue = {
++      queue_id: "q2",
++      active: true,
++      items: 2,
++    } as PlayerQueue;
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "named",
++      display_name: "Playback C",
++    });
++    event(EventType.QUEUE_UPDATED, "q2");
++    await flushPromises();
++    finish({ status: "named", display_name: "Old private name" });
++    await flushPromises();
++    expect(libraryName.value).toBe("Playback C");
++  });
++
++  it("clears the name on viewer changes, denied reads, disconnect and reconnect", async () => {
++    const { libraryName } = useLibrary();
++    await flushPromises();
++    apiMock.getPlaybackProfile.mockRejectedValue(new Error("denied"));
++    storeMock.currentUser = { user_id: "other-viewer", role: "guest" } as User;
++    expect(libraryName.value).toBe("Unknown");
++    await flushPromises();
++    expect(libraryName.value).toBe("Unknown");
++    apiMock.transportState.value = "disconnected";
++    await flushPromises();
++    expect(libraryName.value).toBe("Unknown");
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "shared",
++      display_name: null,
++    });
++    apiMock.transportState.value = "connected";
++    await flushPromises();
++    expect(libraryName.value).toBe("Shared");
++  });
++
++  it.each(["private", "shared", "unknown", "external", "empty"] as const)(
++    "uses a truthful %s fallback",
++    async (status) => {
++      apiMock.getPlaybackProfile.mockResolvedValue({
++        status,
++        display_name: null,
++      });
++      const { libraryName } = useLibrary();
++      await flushPromises();
++      expect(libraryName.value).toBe(
++        {
++          private: "Private",
++          shared: "Shared",
++          unknown: "Unknown",
++          external: "External",
++          empty: "None",
++        }[status],
++      );
++    },
++  );
++
++  it("does not inherit a name for an empty queue or an external source", async () => {
++    const { libraryName } = useLibrary();
++    await flushPromises();
++    storeMock.activePlayerQueue!.items = 0;
++    expect(libraryName.value).toBe("None");
++    storeMock.activePlayerQueue = undefined;
++    storeMock.activePlayer.active_source = "line-in";
++    storeMock.activePlayer.source_list = [
++      { id: "line-in", name: "Line in" },
++    ] as Player["source_list"];
++    expect(libraryName.value).toBe("External");
++  });
++
++  it("refreshes renamed accounts without requiring a playback event", async () => {
++    const { libraryName } = useLibrary();
++    await flushPromises();
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "named",
++      display_name: "Renamed A",
++    });
++    await vi.advanceTimersByTimeAsync(30_000);
++    expect(libraryName.value).toBe("Renamed A");
++  });
++
++  it("renders long names as text with the full accessible label", async () => {
++    const name = (
++      "<img src=x onerror=alert(1)>" + "Very long profile ".repeat(20)
++    ).trim();
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "named",
++      display_name: name,
++    });
++    wrapper = mount(PlaybackLibraryLabel);
++    await flushPromises();
++    expect(wrapper.text()).toBe(`Library: ${name}`);
++    expect(wrapper.find("img").exists()).toBe(false);
++    expect(wrapper.attributes("aria-label")).toBe(`Library: ${name}`);
++  });
++});
