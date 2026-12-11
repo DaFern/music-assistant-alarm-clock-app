@@ -174,6 +174,63 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             {"status": "unknown", "display_name": None},
         )
 
+    async def test_megan_display_name_round_trips_through_registered_command_contract(self):
+        import json
+
+        from music_assistant.helpers.api import APICommandHandler, parse_arguments
+        from music_assistant.helpers.json import json_dumps
+        from music_assistant_models.auth import Scope
+
+        self.owner.display_name = "Megan"
+        self.owner.username = "different-login-fixture"
+        self.set_user(self.owner)
+        target = self.ctrl.get_playback_profile
+        self.assertEqual(target.api_cmd, "player_queues/playback_profile")
+        self.assertEqual(target.api_required_scope, Scope.QUEUES_READ)
+        handler = APICommandHandler.parse(
+            target.api_cmd, target, required_scope=target.api_required_scope
+        )
+        arguments = parse_arguments(handler.signature, handler.type_hints, {"queue_id": "q1"})
+        before = self.data.to_cache()
+        wire = json.loads(json_dumps(await handler.target(**arguments)))
+        self.assertEqual(wire, {"status": "named", "display_name": "Megan"})
+        self.assertEqual(self.data.to_cache(), before)
+        self.assertNotIn(self.owner.user_id, json_dumps(wire))
+        self.assertNotIn(self.owner.username, json_dumps(wire))
+
+    async def test_successful_unknown_read_does_not_infer_owner_from_requester(self):
+        self.owner.display_name = "Megan"
+        self.set_user(self.owner)
+        self.data.userid = None
+        self.data.playback_profile_known = False
+        before = self.data.to_cache()
+        self.assertEqual(
+            await self.ctrl.get_playback_profile("q1"),
+            {"status": "unknown", "display_name": None},
+        )
+        self.assertEqual(self.data.to_cache(), before)
+        self.ctrl.mass.webserver.auth.get_user.assert_not_awaited()
+
+    async def test_missing_owner_and_valid_named_owner_are_distinct_from_lookup_exception(self):
+        self.owner.display_name = "Megan"
+        self.set_user(self.owner)
+        self.ctrl.mass.webserver.auth.get_user.side_effect = None
+        self.ctrl.mass.webserver.auth.get_user.return_value = None
+        self.assertEqual(
+            await self.ctrl.get_playback_profile("q1"),
+            {"status": "unknown", "display_name": None},
+        )
+        self.ctrl.mass.webserver.auth.get_user.return_value = self.owner
+        self.assertEqual(
+            await self.ctrl.get_playback_profile("q1"),
+            {"status": "named", "display_name": "Megan"},
+        )
+        before = self.data.to_cache()
+        self.ctrl.mass.webserver.auth.get_user.side_effect = RuntimeError("fixture read failure")
+        with self.assertRaises(RuntimeError):
+            await self.ctrl.get_playback_profile("q1")
+        self.assertEqual(self.data.to_cache(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

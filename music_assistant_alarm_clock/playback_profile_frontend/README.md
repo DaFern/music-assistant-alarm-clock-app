@@ -13,6 +13,9 @@ python build.py /path/to/frontend-source --test
 python build.py /path/to/frontend-source --build --output /path/to/local-artifacts
 ```
 
+For the `.14` production recipe, add `--diagnostics` to each invocation above.
+The unflagged path remains the `.13` source replay for comparison.
+
 Use Python with setuptools installed and Node compatible with the pinned frontend.
 The recipe uses exactly pnpm 11.8.0 and the existing frozen lockfile; no dependency
 upgrade is included. The upstream Vite build downloads its Roboto fonts, so it
@@ -37,7 +40,7 @@ The installer validates every input/output hash before writing any module.
 
 ## Release boundary
 
-The `.13` Dockerfile builds this wheel in a separate pinned Node/Python stage,
+The `.14` Dockerfile builds this wheel in a separate pinned Node/Python stage,
 then installs only the verified wheel into the unchanged MA runtime, after the
 guarded server overlay. The temporary offline uv installer is removed; no runtime
 dependency resolution, Node installation or startup download is performed.
@@ -55,3 +58,66 @@ Physical Android/speaker acceptance is not established by unit tests or a local
 bundle. Speaker transfer still needs its separate ownership investigation:
 `transfer_queue` copies items/settings but does not assign the source `userid`.
 That pre-existing behavior is not repaired by this queue-addition change.
+
+## Unknown-label diagnostic layer (`.14`)
+
+Megan's confirmed display name is already valid. A username fallback does not
+explain or fix this report. The `.13` frontend maps server `unknown`, request
+failure and an unresolved read to the same visible label; its normal app logs do
+not establish which occurred in the affected session.
+
+`diagnostics.patch` is a separate, reviewed overlay on the frozen `.13` sources.
+The `.14` Dockerfile explicitly passes `--diagnostics` in both tested/normal build
+paths. `build.py` verifies/applies the `.13` patch followed by the diagnostic
+layer, verifies all resulting sources, and builds the distinct
+`2.17.297.post4+alarmclock.profile1.diag1` wheel. The effective manifest and both
+patch hashes travel with the build proof; the installer uses that effective
+manifest rather than silently installing the old `.13` wheel.
+
+The frozen upstream source/lockfile and `.13` patch, server code, account visibility
+permissions and playback behavior stay unchanged. `diagnostics.json` pins the
+exact `.13` source recipe, reviewed builder, and every diagnostic input/output.
+`prepare_diagnostics.py` refuses drift and applies only to disposable frontend
+sources; its default is a non-mutating check.
+
+After preparing the usual `.13` source with `build.py --apply`:
+
+```sh
+python prepare_diagnostics.py /path/to/disposable-frontend
+python prepare_diagnostics.py /path/to/disposable-frontend --apply
+python prepare_diagnostics.py /path/to/disposable-frontend --verify-only
+# Run the frozen frontend's Vitest, vue-tsc and ESLint tools in that source.
+```
+
+The label text and accessible name remain unchanged. Its diagnostic title and
+`data-library-diagnostic` expose only locally generated categories:
+
+| Code | Meaning |
+| --- | --- |
+| `server_named` | Successful authorized named result |
+| `server_unknown` | Successful response reporting unknown; **not proof** of missing attribution |
+| `lookup_failed` | The request rejected; this alone does not distinguish auth/command/transport errors |
+| `invalid_response` | The response did not match the profile contract |
+| `loading` | Request pending |
+| `not_ready`, `disconnected`, `no_queue`, `inactive_queue` | No lookup was made because a prerequisite was absent |
+| `empty_queue`, `external_source` | Local empty/external source fallback |
+| `server_private`, `server_shared`, `server_external`, `server_empty` | Other valid server outcomes |
+
+New `[playback-library]` browser debug messages contain only fixed categories:
+never names, queue/account IDs, arbitrary error details or response objects.
+Repeated identical outcomes are deduplicated; obsolete responses/rejections
+cannot overwrite or log the current context. This does not change the upstream
+API client's separate existing console logging. No new server logging or
+telemetry endpoint is introduced. An actual authenticated browser capture is
+still needed to diagnose the live queue; fixture results do not prove its cause.
+
+Regressions cover Megan's valid display name through the actual frontend command
+layer, successful unknown versus rejected lookup, malformed payloads, prerequisites,
+privacy, repeated refreshes and late results. Reconstructed `.13` runtime fixtures additionally
+check the registered command/JSON contract, unknown attribution, unavailable owner
+and an account-lookup exception without changing the queue.
+
+The owner approved `.14` release wiring, commit/push and Music Assistant-only
+deployment/restart after the separate preparation. Exact native amd64/arm64 CI
+and a fresh app backup remain mandatory deployment gates. Source preparation
+and a local build alone do not prove deployment, the live fault's cause, or a fix.

@@ -22,15 +22,22 @@ def main():
         actual[name] = hashlib.sha256((package / name).read_bytes()).hexdigest()
         if actual[name] != record["after"]:
             raise RuntimeError(f"Installed playback module mismatch: {name}")
-    frontend = json.loads((root / "playback_profile_frontend/manifest.json").read_text())
+    frontend_root = root / "playback_profile_frontend"
+    frontend = json.loads((frontend_root / "manifest.json").read_text())
+    diagnostic = json.loads((frontend_root / "diagnostics.json").read_text())
     proof = json.loads(Path("/opt/playback-profile/BUILD_PROOF.json").read_text())
     for field in ("source_commit", "patch_sha256", "wheel"):
-        if proof[field] != frontend[field]:
+        expected = diagnostic["wheel"] if field == "wheel" else frontend[field]
+        if proof[field] != expected:
             raise RuntimeError(f"Installed frontend provenance mismatch: {field}")
+    if proof.get("diagnostics_patch_sha256") != diagnostic["patch_sha256"]:
+        raise RuntimeError("Installed diagnostic patch provenance mismatch")
     if os.environ.get("PLAYBACK_PROFILE_NATIVE_PROOF") == "1":
         if not proof["tests_requested"] or not proof["tests"]["success"]:
             raise RuntimeError("Native CI image was built without successful frontend tests")
-    expected_version = "2.17.297.post4+alarmclock.profile1"
+    expected_version = diagnostic["frontend_version"]
+    if proof.get("frontend_version") != expected_version:
+        raise RuntimeError("Installed frontend version provenance mismatch")
     if importlib.metadata.version("music-assistant-frontend") != expected_version:
         raise RuntimeError("The patched frontend is not installed")
     distribution = importlib.metadata.distribution("music-assistant-frontend")
@@ -52,6 +59,9 @@ def main():
         raise RuntimeError("Frontend has no authorized playback-profile read")
     if not any(b"Library:" in raw for raw in scripts):
         raise RuntimeError("Frontend library label is missing")
+    for marker in (b"[playback-library]", b"data-library-diagnostic", b"lookup_failed", b"invalid_response"):
+        if not any(marker in raw for raw in scripts):
+            raise RuntimeError(f"Installed diagnostic marker is missing: {marker.decode()}")
     assert callable(PlayerQueuesController.get_playback_profile)
     assert "Scope.QUEUES_READ" in inspect.getsource(PlayerQueuesController.get_playback_profile)
     assert "userid" not in PlayerQueue.__dataclass_fields__
@@ -64,6 +74,7 @@ def main():
         "frontend_version": expected_version,
         "frontend_source_commit": proof["source_commit"],
         "frontend_patch_sha256": proof["patch_sha256"],
+        "diagnostics_patch_sha256": proof["diagnostics_patch_sha256"],
         "frontend_wheel_sha256": proof["wheel_sha256"],
         "frontend_file_count": len(files),
         "frontend_tests": proof.get("tests"),

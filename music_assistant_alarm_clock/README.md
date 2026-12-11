@@ -1,3 +1,34 @@
+# Music Assistant — 2.10.14-alarmclock.14
+
+Adds diagnostic outcomes to the playback-library label without changing its
+visible text, queue attribution or existing name-visibility permissions. The
+label title/DOM marker distinguishes a successful `server_unknown` response from
+`lookup_failed`, `invalid_response`, and pending/disconnected/empty/external states.
+New `[playback-library]` browser debug messages contain only fixed outcome codes,
+never account/queue identifiers, names, response bodies or arbitrary error details.
+Repeated outcomes are deduplicated and obsolete responses/errors are discarded.
+The API client's pre-existing separate error logging is unchanged.
+
+This is **diagnostics, not a confirmed fix** for the reported Kitchen Screen
+`Library: Unknown`. A valid `Megan` display name already qualifies; no username
+fallback, account edit, permission change, provider change or queue reassignment
+is included. The same authorized read is shared by both player views.
+
+The reviewed diagnostic patch is applied as a guarded second layer on the exact
+`.13` frontend source. Its wheel is separately identified as
+`2.17.297.post4+alarmclock.profile1.diag1`; installed asset hashes, both patch hashes
+and the wheel/version are verified. The immutable runtime base, all server modules
+and every prior Plex, catalogue, Alexa, chapter, seasonal Autoplay and alarm layer
+stay unchanged. No dependency upgrade or issue #2 work is included.
+
+The existing native amd64/arm64 workflow must pass before publication. Before
+updating, create a fresh app-only backup; the update restarts Music Assistant only
+and briefly interrupts playback. No Home Assistant Core restart is required.
+Local preparation passed focused diagnostics/runtime guards, type checks, lint
+and the static frontend build. Its full frontend run passed 3,228 of 3,229 tests:
+one AI-radio prefetch timeout reproduced on unchanged `.13`; no assertion or
+timeout was weakened. Exact release-image CI is the deployment gate.
+
 # Music Assistant — 2.10.14-alarmclock.13
 
 Preserves the active playback library on Add/Play next and adds a permission-safe

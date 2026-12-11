@@ -1,0 +1,32 @@
+{
+  "base_release": "2.10.14-alarmclock.13",
+  "base_manifest_sha256": "d5af308352e861ae27ff0608fa237f9e2b1d248e5df0d0a19a7c7892fa3418c5",
+  "base_build_sha256": "46b5a962da8a6191b04ccd23bba5665e0736c8dc6ae6010f4232979778aa9b6f",
+  "base_patch_sha256": "340595e006b0b1a4e817d4128da28eb133cf9e153bead6ba50e31774b94950ab",
+  "patch_sha256": "f38721065f1a7fa1846303ac477b0951a8b5ba42f686f43ab17cb991670a82d1",
+  "frontend_version": "2.17.297.post4+alarmclock.profile1.diag1",
+  "wheel": "music_assistant_frontend-2.17.297.post4+alarmclock.profile1.diag1-py3-none-any.whl",
+  "scope": "Reviewed .14 diagnostic-only release layer; server and attribution behavior unchanged",
+  "files": {
+    "src/composables/playbackLibrary.ts": {
+      "before": "8033ebd5be508e3355ecb642ddf1ccbb15df2bd1fac746fcfeb7a8619b16b781",
+      "after": "722de0086e5cae5fd550ad1359263e532631e1385a39bb0c5ad91f33928c6465"
+    },
+    "src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue": {
+      "before": "fcad67cd332bd8fb9da0ac98679e4904f830de9c0919d69753cd65c9a3fefb87",
+      "after": "ce718b2af73a4eb8a8558b313bc6702390288a3093956275dc945329e99cb2f6"
+    },
+    "tests/composables/playbackLibrary.test.ts": {
+      "before": "981a2d9d3633ff62e64cd5a34c40663551208faa51fd828616f5ffa3cd128efe",
+      "after": "a1649b04479c9468e5d533de08799480562641e0a39caa18f91645dac3e74185"
+    },
+    "tests/composables/playbackLibraryTransport.test.ts": {
+      "before": null,
+      "after": "e1bb3f3f61c457b9d34a3e2890962eb705000d11e24b9f4aae56e30992114191"
+    },
+    "pyproject.toml": {
+      "before": "65dd1f857dd802663df71059f13fd3f9199b011db11fd339852deaf1d99a15ba",
+      "after": "382744b7fbe2dc1900ef640e783143f55ac80b1433e07c07d1923af4a4b6e711"
+    }
+  }
+}

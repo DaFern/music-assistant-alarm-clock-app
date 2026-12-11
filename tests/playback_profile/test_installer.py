@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 import tarfile
 import unittest
@@ -13,6 +14,7 @@ APP = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
 INSTALLER = runpy.run_path(str(APP / "install_playback_profile.py"))
 BUILDER = runpy.run_path(str(APP / "playback_profile_frontend/build.py"))
 FETCHER = runpy.run_path(str(APP / "playback_profile_frontend/fetch.py"))
+DIAGNOSTICS = runpy.run_path(str(APP / "playback_profile_frontend/prepare_diagnostics.py"))
 
 
 def sha(raw):
@@ -137,6 +139,56 @@ class InstallerTests(unittest.TestCase):
         )
         self.assertIn("setuptools==84.2.1 uv==0.13.9", docker)
         self.assertIn("PLAYBACK_FRONTEND_TESTS", docker)
+
+    def test_diagnostics_are_guarded_and_based_on_the_unchanged_dot13_sources(self):
+        base, diagnostic, candidate = DIAGNOSTICS["load_recipe"]()
+        self.assertEqual(diagnostic["base_release"], "2.10.14-alarmclock.13")
+        self.assertEqual(base["patch_sha256"], diagnostic["base_patch_sha256"])
+        self.assertEqual(base["build_inputs"], candidate["build_inputs"])
+        self.assertEqual(base["source_files"], candidate["source_files"])
+        self.assertNotEqual(base["wheel"], candidate["wheel"])
+        self.assertEqual(candidate["wheel"], diagnostic["wheel"])
+        self.assertEqual(candidate["frontend_version"], diagnostic["frontend_version"])
+        self.assertEqual(candidate["diagnostics_patch_sha256"], diagnostic["patch_sha256"])
+        self.assertEqual(set(diagnostic["files"]), {
+            "src/composables/playbackLibrary.ts",
+            "src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue",
+            "tests/composables/playbackLibrary.test.ts",
+            "tests/composables/playbackLibraryTransport.test.ts",
+            "pyproject.toml",
+        })
+        for name in diagnostic["files"]:
+            self.assertEqual(candidate["files"][name], diagnostic["files"][name])
+        self.assertEqual((APP / "Dockerfile").read_text().count("--diagnostics"), 2)
+        self.assertIn('str(ROOT / "prepare_diagnostics.py")', (
+            APP / "playback_profile_frontend/build.py"
+        ).read_text())
+
+    def test_diagnostics_reject_recipe_drift_and_unsafe_paths(self):
+        recipe = APP / "playback_profile_frontend"
+        names = (
+            "build.py", "manifest.json", "playback-profile.patch",
+            "diagnostics.patch", "diagnostics.json",
+        )
+        for fault in ("base", "patch", "before", "path"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for name in names:
+                    shutil.copy2(recipe / name, root / name)
+                if fault == "base":
+                    (root / "build.py").write_text("unreviewed\n")
+                elif fault == "patch":
+                    (root / "diagnostics.patch").write_text("unreviewed\n")
+                else:
+                    data = json.loads((root / "diagnostics.json").read_text())
+                    name = next(iter(data["files"]))
+                    if fault == "before":
+                        data["files"][name]["before"] = "0" * 64
+                    else:
+                        data["files"]["../../outside.ts"] = data["files"].pop(name)
+                    (root / "diagnostics.json").write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    DIAGNOSTICS["load_recipe"](root)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import zipfile
@@ -47,19 +48,28 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="Apply to a fresh pinned source tree")
     parser.add_argument("--build", action="store_true", help="Type-check, bundle and build a wheel")
     parser.add_argument("--test", action="store_true", help="Run the full pinned frontend test suite")
+    parser.add_argument("--diagnostics", action="store_true", help="Include the reviewed .14 diagnostic layer")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     source = args.source.resolve()
     if source == ROOT or ROOT in source.parents or not (source / "src").is_dir():
         parser.error("Use a separate disposable upstream frontend source tree")
     manifest = json.loads((ROOT / "manifest.json").read_text())
+    baseline = manifest
+    if args.diagnostics:
+        manifest = runpy.run_path(str(ROOT / "prepare_diagnostics.py"))["load_recipe"]()[2]
     patch = ROOT / "playback-profile.patch"
     if hashlib.sha256(patch.read_bytes()).hexdigest() != manifest["patch_sha256"]:
         raise ValueError("Frontend patch checksum mismatch")
     if args.apply:
-        verify(source, manifest, "before")
+        verify(source, baseline, "before")
         subprocess.run(["git", "apply", "--check", str(patch)], cwd=source, check=True)
         subprocess.run(["git", "apply", str(patch)], cwd=source, check=True)
+        if args.diagnostics:
+            subprocess.run(
+                [sys.executable, str(ROOT / "prepare_diagnostics.py"), str(source), "--apply"],
+                check=True,
+            )
     verify(source, manifest, "after")
     print(f"Verified frontend {manifest['source_commit']} + {manifest['patch_sha256']}", flush=True)
     env = {**os.environ, "NODE_OPTIONS": "--max-old-space-size=3072"}
@@ -104,6 +114,9 @@ def main() -> None:
             "setuptools": importlib.metadata.version("setuptools"),
             "tests_requested": args.test,
         }
+        if args.diagnostics:
+            proof["diagnostics_patch_sha256"] = manifest["diagnostics_patch_sha256"]
+            proof["frontend_version"] = manifest["frontend_version"]
         with zipfile.ZipFile(wheel) as archive:
             proof["package_files"] = {
                 name: hashlib.sha256(archive.read(name)).hexdigest()
@@ -119,6 +132,7 @@ def main() -> None:
                 for key in ("success", "numTotalTests", "numPassedTests", "numFailedTests")
             }
         (output / "BUILD_PROOF.json").write_text(json.dumps(proof, indent=2) + "\n")
+        (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         print(json.dumps(proof, indent=2))
 
 

@@ -7,9 +7,9 @@ COPY playback_profile_frontend/ /recipe/
 ARG PLAYBACK_FRONTEND_TESTS=0
 RUN /opt/frontend-build/bin/python /recipe/fetch.py /source \
     && if [ "$PLAYBACK_FRONTEND_TESTS" = "1" ]; then \
-         /opt/frontend-build/bin/python /recipe/build.py /source --apply --test --build --output /wheel; \
+         /opt/frontend-build/bin/python /recipe/build.py /source --apply --diagnostics --test --build --output /wheel; \
        else \
-         /opt/frontend-build/bin/python /recipe/build.py /source --apply --build --output /wheel; \
+         /opt/frontend-build/bin/python /recipe/build.py /source --apply --diagnostics --build --output /wheel; \
        fi
 
 FROM ghcr.io/dafern/music-assistant-alarm-clock-server@sha256:2f4d49da3c8ec94093ce822fd7b6789367f26ae56e4432175d4e892a73200356
@@ -40,7 +40,7 @@ COPY install_playback_profile.py playback_profile.json /tmp/
 RUN python -B /tmp/install_playback_profile.py && rm /tmp/install_playback_profile.py /tmp/playback_profile.json
 COPY --from=playback-frontend /wheel/ /tmp/playback-profile-frontend/
 COPY --from=playback-frontend /opt/frontend-build/bin/uv /tmp/playback-profile-frontend/uv
-COPY playback_profile_frontend/install.py playback_profile_frontend/manifest.json /tmp/playback-profile-frontend/
+COPY playback_profile_frontend/install.py /tmp/playback-profile-frontend/
 RUN python -B /tmp/playback-profile-frontend/install.py \
     && mkdir -p /opt/playback-profile \
     && cp /tmp/playback-profile-frontend/BUILD_PROOF.json /opt/playback-profile/BUILD_PROOF.json \

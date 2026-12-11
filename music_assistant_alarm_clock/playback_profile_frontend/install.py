@@ -26,8 +26,8 @@ def main() -> None:
     """Verify provenance and replace the frontend in the disposable image build only."""
     manifest = json.loads((ROOT / "manifest.json").read_text())
     proof = json.loads((ROOT / "BUILD_PROOF.json").read_text())
-    for field in ("source_commit", "patch_sha256", "wheel"):
-        if proof[field] != manifest[field]:
+    for field in ("source_commit", "patch_sha256", "wheel", "diagnostics_patch_sha256", "frontend_version"):
+        if proof.get(field) != manifest.get(field):
             raise RuntimeError(f"Frontend provenance mismatch: {field}")
     wheel = ROOT / manifest["wheel"]
     if hashlib.sha256(wheel.read_bytes()).hexdigest() != proof["wheel_sha256"]:
@@ -44,6 +44,8 @@ def main() -> None:
             for line in archive.read(metadata[0]).decode().splitlines()
             if line.startswith("Version: ")
         )
+    if manifest.get("frontend_version", expected_version) != expected_version:
+        raise RuntimeError("Frontend wheel version does not match the reviewed manifest")
     subprocess.run(
         [str(ROOT / "uv"), "--no-cache", "pip", "install", "--python", sys.executable,
          "--no-index", "--no-deps", "--reinstall", str(wheel)],

@@ -33,7 +33,7 @@ jobs:
         run: >-
           docker build --progress=plain --build-arg PLAYBACK_FRONTEND_TESTS=1
           -t ma-alexa-recovery-check music_assistant_alarm_clock
-      - name: Verify installed playback profile and frontend in the native image
+      - name: Verify installed playback profile, diagnostics and frontend in the native image
         run: |
           docker run --rm --network none --entrypoint python \
             -e PLAYBACK_PROFILE_NATIVE_PROOF=1 \

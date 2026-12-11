@@ -1,0 +1,512 @@
+--- a/src/composables/playbackLibrary.ts
++++ b/src/composables/playbackLibrary.ts
+@@ -10,32 +10,89 @@
+   display_name: string | null;
+ }
+ 
++export type PlaybackLibraryDiagnostic =
++  | `server_${PlaybackProfile["status"]}`
++  | "not_ready"
++  | "disconnected"
++  | "no_queue"
++  | "inactive_queue"
++  | "empty_queue"
++  | "external_source"
++  | "loading"
++  | "lookup_failed"
++  | "invalid_response";
++
++function isPlaybackProfile(value: unknown): value is PlaybackProfile {
++  if (typeof value !== "object" || value === null) return false;
++  if (!("status" in value) || !("display_name" in value)) return false;
++  if (value.status === "named")
++    return (
++      typeof value.display_name === "string" &&
++      value.display_name.trim().length > 0
++    );
++  return (
++    ["private", "shared", "external", "unknown", "empty"].includes(
++      value.status as string,
++    ) && value.display_name === null
++  );
++}
++
+ // Both player views share one authorized read and one set of subscriptions. Nothing is
+ // persisted or keyed only by queue: a viewer/session change invalidates the name immediately.
+ export const usePlaybackLibrary = createSharedComposable(() => {
+   const profile = shallowRef<PlaybackProfile>();
++  const lookupState = shallowRef<PlaybackLibraryDiagnostic>("not_ready");
++  let lastReported: PlaybackLibraryDiagnostic | undefined;
+   let generation = 0;
+   let disposed = false;
++
++  const report = (state: PlaybackLibraryDiagnostic) => {
++    lookupState.value = state;
++    // Only locally generated codes: never log a response, name, account/queue ID or error.
++    if (lastReported !== state) console.debug("[playback-library]", state);
++    lastReported = state;
++  };
+ 
+   const refresh = async () => {
+     const request = ++generation;
+     profile.value = undefined;
++    lookupState.value = "loading";
+     // Coalesce the item/base events and reactive field updates from one server update.
+     await Promise.resolve();
+     if (disposed || request !== generation) return;
+     const queue = store.activePlayerQueue;
+-    if (
+-      !store.apiInitialized ||
+-      api.transportState.value !== "connected" ||
+-      !queue?.active ||
+-      !queue.items
+-    )
++    if (!store.apiInitialized) {
++      lookupState.value = "not_ready";
+       return;
++    }
++    if (api.transportState.value !== "connected") {
++      lookupState.value = "disconnected";
++      return;
++    }
++    if (!queue) {
++      lookupState.value = "no_queue";
++      return;
++    }
++    if (!queue.active) {
++      lookupState.value = "inactive_queue";
++      return;
++    }
++    if (!queue.items) {
++      lookupState.value = "empty_queue";
++      return;
++    }
+     try {
+       const response = await api.getPlaybackProfile(queue.queue_id);
+-      if (!disposed && request === generation) profile.value = response;
++      if (disposed || request !== generation) return;
++      if (!isPlaybackProfile(response)) {
++        report("invalid_response");
++        return;
++      }
++      profile.value = response;
++      report(`server_${response.status}`);
+     } catch {
+       // Old servers, denied reads and transport failures must never leave a previous name.
++      if (!disposed && request === generation) report("lookup_failed");
+     }
+   };
+ 
+@@ -86,6 +143,15 @@
+     disposed = true;
+     generation++;
+     profile.value = undefined;
++    lookupState.value = "not_ready";
++  });
++
++  const diagnostic = computed<PlaybackLibraryDiagnostic>(() => {
++    if (resolveExternalSource(store.activePlayer, store.activePlayerQueue))
++      return "external_source";
++    if (store.activePlayerQueue?.active && !store.activePlayerQueue.items)
++      return "empty_queue";
++    return lookupState.value;
+   });
+ 
+   const libraryName = computed(() => {
+@@ -108,5 +174,5 @@
+       }[value?.status ?? "unknown"] ?? "Unknown"
+     );
+   });
+-  return { libraryName };
++  return { libraryName, diagnostic };
+ });
+--- a/src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue
++++ b/src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue
+@@ -2,7 +2,8 @@
+   <div
+     v-if="store.activePlayer && store.activePlayer.powered !== false"
+     class="playback-library-label"
+-    :title="label"
++    :title="`${label} — ${diagnostic}`"
++    :data-library-diagnostic="diagnostic"
+     :aria-label="label"
+     role="status"
+   >
+@@ -15,7 +16,7 @@
+ import { store } from "@/plugins/store";
+ import { usePlaybackLibrary } from "@/composables/playbackLibrary";
+ 
+-const { libraryName } = usePlaybackLibrary();
++const { libraryName, diagnostic } = usePlaybackLibrary();
+ const label = computed(() => `Library: ${libraryName.value}`);
+ </script>
+ 
+--- a/tests/composables/playbackLibrary.test.ts
++++ b/tests/composables/playbackLibrary.test.ts
+@@ -1,6 +1,14 @@
+ import { effectScope, reactive, ref, type EffectScope } from "vue";
+ import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import {
++  afterEach,
++  beforeEach,
++  describe,
++  expect,
++  it,
++  vi,
++  type MockInstance,
++} from "vitest";
+ import {
+   EventType,
+   type Player,
+@@ -41,6 +49,7 @@
+   await import("@/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue");
+ let scope: EffectScope;
+ let wrapper: VueWrapper | undefined;
++let debug: MockInstance<(...args: unknown[]) => void>;
+ 
+ function useLibrary() {
+   return scope.run(() => usePlaybackLibrary())!;
+@@ -52,6 +61,7 @@
+ beforeEach(() => {
+   vi.useFakeTimers();
+   vi.clearAllMocks();
++  debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+   storeMock.apiInitialized = true;
+   storeMock.activePlayerId = "q1";
+   storeMock.activePlayer = {
+@@ -78,6 +88,7 @@
+   wrapper = undefined;
+   scope.stop();
+   expect(callbacks.size).toBe(0);
++  debug.mockRestore();
+   vi.useRealTimers();
+ });
+ 
+@@ -218,4 +229,203 @@
+     expect(wrapper.find("img").exists()).toBe(false);
+     expect(wrapper.attributes("aria-label")).toBe(`Library: ${name}`);
+   });
++
++  it("accepts Megan's authorized display name without a username fallback", async () => {
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "named",
++      display_name: "Megan",
++    });
++    const { libraryName, diagnostic } = useLibrary();
++    await flushPromises();
++    expect(libraryName.value).toBe("Megan");
++    expect(diagnostic.value).toBe("server_named");
++    expect(debug).toHaveBeenCalledExactlyOnceWith(
++      "[playback-library]",
++      "server_named",
++    );
++  });
++
++  it("distinguishes a successful server Unknown from a rejected lookup", async () => {
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "unknown",
++      display_name: null,
++    });
++    wrapper = mount(PlaybackLibraryLabel);
++    await flushPromises();
++    expect(wrapper.text()).toBe("Library: Unknown");
++    expect(wrapper.attributes("data-library-diagnostic")).toBe(
++      "server_unknown",
++    );
++    expect(wrapper.attributes("title")).toBe(
++      "Library: Unknown — server_unknown",
++    );
++
++    apiMock.getPlaybackProfile.mockRejectedValue(
++      new Error("private account, queue and credentials must not be logged"),
++    );
++    event();
++    await flushPromises();
++    expect(wrapper.text()).toBe("Library: Unknown");
++    expect(wrapper.attributes("data-library-diagnostic")).toBe("lookup_failed");
++    expect(wrapper.attributes("title")).toBe(
++      "Library: Unknown — lookup_failed",
++    );
++    expect(debug.mock.calls).toEqual([
++      ["[playback-library]", "server_unknown"],
++      ["[playback-library]", "lookup_failed"],
++    ]);
++  });
++
++  it.each([
++    null,
++    undefined,
++    {},
++    { status: "named", display_name: null },
++    { status: "named", display_name: " " },
++    { status: "named", display_name: 42 },
++    { status: "private", display_name: "Must not appear" },
++    { status: "unknown", display_name: "Must not appear" },
++    { status: "account-secret", display_name: null },
++    { status: "__proto__", display_name: null },
++  ])(
++    "reports malformed responses without echoing them: %j",
++    async (response) => {
++      apiMock.getPlaybackProfile.mockResolvedValue(
++        response as unknown as PlaybackProfile,
++      );
++      const { libraryName, diagnostic } = useLibrary();
++      await flushPromises();
++      expect(libraryName.value).toBe("Unknown");
++      expect(diagnostic.value).toBe("invalid_response");
++      expect(debug.mock.calls).toEqual([
++        ["[playback-library]", "invalid_response"],
++      ]);
++    },
++  );
++
++  it("does not log names, viewer/queue IDs or arbitrary rejection values", async () => {
++    const { diagnostic } = useLibrary();
++    await flushPromises();
++    const error = {
++      error_code: "private-ID",
++      message: "password=do-not-log-me",
++      queue_id: "q1",
++      display_name: "Megan",
++      user_id: "viewer-b",
++    };
++    apiMock.getPlaybackProfile.mockRejectedValue(error);
++    event();
++    await flushPromises();
++    expect(diagnostic.value).toBe("lookup_failed");
++    expect(debug.mock.calls).toEqual([
++      ["[playback-library]", "server_named"],
++      ["[playback-library]", "lookup_failed"],
++    ]);
++  });
++
++  it("deduplicates repeated outcomes and records recovery without extra requests", async () => {
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "unknown",
++      display_name: null,
++    });
++    const { diagnostic } = useLibrary();
++    await flushPromises();
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(apiMock.getPlaybackProfile).toHaveBeenCalledTimes(3);
++    expect(debug).toHaveBeenCalledTimes(1);
++    apiMock.getPlaybackProfile.mockResolvedValue({
++      status: "named",
++      display_name: "Megan",
++    });
++    event();
++    await flushPromises();
++    expect(diagnostic.value).toBe("server_named");
++    expect(debug.mock.calls).toEqual([
++      ["[playback-library]", "server_unknown"],
++      ["[playback-library]", "server_named"],
++    ]);
++  });
++
++  it("discards late rejection diagnostics after switching players", async () => {
++    let fail!: (reason: unknown) => void;
++    apiMock.getPlaybackProfile.mockImplementationOnce(
++      () =>
++        new Promise((_resolve, reject) => {
++          fail = reject;
++        }),
++    );
++    const { diagnostic } = useLibrary();
++    await Promise.resolve();
++    storeMock.activePlayerQueue = {
++      queue_id: "q2",
++      active: true,
++      items: 2,
++    } as PlayerQueue;
++    await flushPromises();
++    expect(diagnostic.value).toBe("server_named");
++    fail(new Error("late private details"));
++    await flushPromises();
++    expect(diagnostic.value).toBe("server_named");
++    expect(debug.mock.calls).toEqual([["[playback-library]", "server_named"]]);
++  });
++
++  it("discards diagnostics after its last consumer unmounts", async () => {
++    let fail!: (reason: unknown) => void;
++    apiMock.getPlaybackProfile.mockImplementationOnce(
++      () =>
++        new Promise((_resolve, reject) => {
++          fail = reject;
++        }),
++    );
++    useLibrary();
++    await Promise.resolve();
++    scope.stop();
++    fail(new Error("late private details"));
++    await flushPromises();
++    expect(debug).not.toHaveBeenCalled();
++    expect(callbacks.size).toBe(0);
++  });
++
++  it.each([
++    [
++      "not_ready",
++      (): void => {
++        storeMock.apiInitialized = false;
++      },
++    ],
++    [
++      "disconnected",
++      (): void => {
++        apiMock.transportState.value = "disconnected";
++      },
++    ],
++    [
++      "no_queue",
++      (): void => {
++        storeMock.activePlayerQueue = undefined;
++      },
++    ],
++    [
++      "inactive_queue",
++      (): void => {
++        storeMock.activePlayerQueue!.active = false;
++      },
++    ],
++    [
++      "empty_queue",
++      (): void => {
++        storeMock.activePlayerQueue!.items = 0;
++      },
++    ],
++  ] as const)(
++    "reports the %s prerequisite without a lookup",
++    async (expected, setState) => {
++      setState();
++      const { diagnostic } = useLibrary();
++      await flushPromises();
++      expect(diagnostic.value).toBe(expected);
++      expect(apiMock.getPlaybackProfile).not.toHaveBeenCalled();
++      expect(debug).not.toHaveBeenCalled();
++    },
++  );
+ });
+--- /dev/null
++++ b/tests/composables/playbackLibraryTransport.test.ts
+@@ -0,0 +1,109 @@
++import { effectScope, reactive, type EffectScope } from "vue";
++import { flushPromises } from "@vue/test-utils";
++import {
++  afterEach,
++  beforeEach,
++  describe,
++  expect,
++  it,
++  vi,
++  type MockInstance,
++} from "vitest";
++import type { Player, PlayerQueue, User } from "@/plugins/api/interfaces";
++
++const storeMock = reactive({
++  apiInitialized: true,
++  activePlayerId: "kitchen-fixture",
++  activePlayer: {
++    player_id: "kitchen-fixture",
++    powered: true,
++    active_source: "kitchen-fixture",
++    source_list: [],
++  } as unknown as Player,
++  activePlayerQueue: {
++    queue_id: "kitchen-fixture",
++    active: true,
++    items: 2,
++  } as PlayerQueue,
++  currentUser: {
++    user_id: "viewer-fixture",
++    display_name: "Different viewer",
++    role: "admin",
++  } as User,
++});
++vi.mock("@/plugins/store", () => ({ store: storeMock }));
++const { default: api, ConnectionState } = await import("@/plugins/api");
++const { usePlaybackLibrary } = await import("@/composables/playbackLibrary");
++
++let scope: EffectScope;
++let debug: MockInstance<(...args: unknown[]) => void>;
++const send = vi.fn();
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  send.mockReset();
++  debug = vi.spyOn(console, "debug").mockImplementation(() => {});
++  api.state.value = ConnectionState.INITIALIZED;
++  api.transportState.value = "connected";
++  api["transport"] = { send } as never;
++  scope = effectScope();
++});
++
++afterEach(() => {
++  scope.stop();
++  expect(api["commands"].size).toBe(0);
++  api["transport"] = undefined;
++  debug.mockRestore();
++  vi.useRealTimers();
++});
++
++function request() {
++  expect(send).toHaveBeenCalledTimes(1);
++  const message = JSON.parse(send.mock.calls[0][0]);
++  expect(message.command).toBe("player_queues/playback_profile");
++  expect(message.args).toEqual({ queue_id: "kitchen-fixture" });
++  return message;
++}
++
++describe("playback-library diagnostics over the real frontend command layer", () => {
++  it("uses Megan from the authorized result, never the signed-in viewer", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    const message = request();
++    api["handleResultMessage"]({
++      message_id: message.message_id,
++      result: { status: "named", display_name: "Megan" },
++    } as never);
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Megan");
++    expect(library.diagnostic.value).toBe("server_named");
++  });
++
++  it("treats an Unknown success result differently from an error result", async () => {
++    const library = scope.run(() => usePlaybackLibrary())!;
++    await flushPromises();
++    const message = request();
++    api["handleResultMessage"]({
++      message_id: message.message_id,
++      result: { status: "unknown", display_name: null },
++    } as never);
++    await flushPromises();
++    expect(library.diagnostic.value).toBe("server_unknown");
++    await vi.advanceTimersByTimeAsync(30_000);
++    const retry = JSON.parse(send.mock.calls[1][0]);
++    api["handleResultMessage"]({
++      message_id: retry.message_id,
++      error_code: 5,
++      details: "Fixture request rejected",
++    } as never);
++    await flushPromises();
++    expect(library.libraryName.value).toBe("Unknown");
++    expect(library.diagnostic.value).toBe("lookup_failed");
++    expect(
++      debug.mock.calls.filter(([tag]) => tag === "[playback-library]"),
++    ).toEqual([
++      ["[playback-library]", "server_unknown"],
++      ["[playback-library]", "lookup_failed"],
++    ]);
++  });
++});
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -5,7 +5,7 @@
+ [project]
+ name         = "music-assistant-frontend"
+ # The version is set by GH action on release
+-version = "2.17.297.post4+alarmclock.profile1"
++version = "2.17.297.post4+alarmclock.profile1.diag1"
+ license      = "Apache-2.0"
+ description  = "The Music Assistant frontend"
+ readme       = "README.md"
