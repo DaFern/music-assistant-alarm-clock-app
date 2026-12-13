@@ -1,3 +1,39 @@
+# Music Assistant — 2.10.14-alarmclock.16
+
+Fixes a fallback Alexa announcement leaving Music Assistant optimistically
+Playing after the clip's lifecycle ends. That stale state could expose an old
+queue item/time anchor as if it were still playing, producing an hours-long
+counter for a few-minute track.
+
+The announcement controller notifies the player only after playback restoration
+and after announcement suppression is cleared. The new base callback is a no-op.
+Alexa withdraws temporary state only if its raw media is still that exact clip
+object; resumed/new content, even a different clip with the same URL, is untouched.
+Cleanup invalidates pending observations but sends no Stop/Resume/API command.
+Existing freshness, stream/session identity, recovery and announcement guards
+remain unchanged. This withdraws MA's transient state; it does not claim native
+audio on the physical Echo has stopped or attempt to stop Amazon Music.
+
+The reviewed three-module patch is applied by a build-time pure-Python installer
+after all `.15` overlays. Every input, preserved module, unique edit, output and
+syntax check completes before replacement. The installer records its manifest
+and source hashes; native CI verifies all three installed modules alongside the
+unchanged profile modules and frontend. No Git or dependency resolution is needed
+for this new runtime-image step.
+
+Preparation reproduced 111,648 seconds for a 199-second track on unchanged code,
+versus Idle with its 48-second parked position on the candidate. The preparation
+selection passed 967 tests with six expected historical/native-only skips.
+Additional build-installer guards now run through the existing native integration
+test step. Exact-commit native amd64/arm64 validation still gates publication.
+
+The immutable base, frontend, account/queue ownership, items, bookmarks, provider
+eligibility and every prior Alexa, chapter, catalogue, Plex, Autoplay and alarm
+layer remain intact. No bedtime script, Kiosk APK or stable/security upgrade.
+Take a fresh app-only backup before updating the existing app. Updating restarts
+Music Assistant once and briefly interrupts listening/alarms, not HA Core.
+Live state inspection does not replace physical acceptance of a later announcement.
+
 # Music Assistant — 2.10.14-alarmclock.15
 
 Fixes the playback-library label remaining at `Unknown — not_ready` even after

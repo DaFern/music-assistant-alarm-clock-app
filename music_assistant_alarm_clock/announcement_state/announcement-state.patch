@@ -1,0 +1,81 @@
+--- a/models/player.py
++++ b/models/player.py
+@@ -1400,6 +1400,17 @@
+             self.device_info.model,
+         )
+ 
++    def on_announcement_finished(self, announcement: PlayerMedia) -> None:  # noqa: B027
++        """
++        Handle the end of a fallback announcement's lifecycle after playback restoration.
++
++        Providers may withdraw temporary state only if they still own this exact
++        announcement. A resumed or newer playback session must remain untouched.
++        This callback does not request a device stop or resume.
++
++        :param announcement: The transient media passed to the fallback player.
++        """
++
+     def on_player_media_updated(self) -> None:  # noqa: B027
+         """Handle callback when the current media of the player is updated."""
+         # optional callback for players that want to be informed when the final
+--- a/controllers/players/announcements.py
++++ b/controllers/players/announcements.py
+@@ -341,6 +341,7 @@
+         # the player is ready for it. The render is shared by everything that consumes
+         # this announcement, including all members of a group.
+         render = self.mass.streams.announcement_renderer.register(player.player_id, announce_data)
++        fallback_announcement: PlayerMedia | None = None
+         try:
+             # mark announcement_in_progress on player
+             player.extra_data[ATTR_ANNOUNCEMENT_IN_PROGRESS] = True
+@@ -400,12 +401,17 @@
+                 )
+                 return
+             # use fallback/default implementation
++            fallback_announcement = announcement
+             await self._play_announcement(player, announcement, volume_level)
+         finally:
+             # Cleared after restore finishes.
+             # Resume during announce still needs the parked position while this is set.
+             player.extra_data[ATTR_ANNOUNCEMENT_IN_PROGRESS] = False
+-            await self.mass.streams.announcement_renderer.unregister(player.player_id, render)
++            try:
++                if fallback_announcement is not None:
++                    player.on_announcement_finished(fallback_announcement)
++            finally:
++                await self.mass.streams.announcement_renderer.unregister(player.player_id, render)
+ 
+     async def _run_member_announcement(
+         self, member: Player, announce_data: AnnounceData, volume_level: int | None
+--- a/providers/alexa/__init__.py
++++ b/providers/alexa/__init__.py
+@@ -19,6 +19,7 @@
+ )
+ from music_assistant_models.enums import (
+     ConfigEntryType,
++    MediaType,
+     PlaybackState,
+     PlayerFeature,
+     ProviderFeature,
+@@ -382,6 +383,21 @@
+         self._attr_playback_state = state
+         self.update_state()
+ 
++    def on_announcement_finished(self, announcement: PlayerMedia) -> None:
++        """Withdraw only this fallback clip's optimistic state, without a device command."""
++        if (
++            announcement.media_type != MediaType.ANNOUNCEMENT
++            or self._attr_current_media is not announcement
++        ):
++            return
++        with self._echo_reports.command():
++            self._last_stream_url = None
++            self._attr_current_media = None
++            self._attr_elapsed_time = 0
++            self._attr_elapsed_time_last_updated = time.time()
++            self._attr_playback_state = PlaybackState.IDLE
++            self.update_state()
++
+     def clear_unconfirmed_flow(self, session_id: str, lost_session: str) -> bool:
+         """Withdraw an optimistic Playing state only for the exact failed flow."""
+         path = unquote(urlsplit(self._last_stream_url or "").path).strip("/").split("/")

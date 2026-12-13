@@ -22,6 +22,18 @@ def main():
         actual[name] = hashlib.sha256((package / name).read_bytes()).hexdigest()
         if actual[name] != record["after"]:
             raise RuntimeError(f"Installed playback module mismatch: {name}")
+    announcement = json.loads((root / "announcement_state/manifest.json").read_text())
+    announcement_proof = json.loads(Path("/opt/announcement-state/BUILD_PROOF.json").read_text())
+    expected_announcement = {name: record["after"] for name, record in announcement["files"].items()}
+    if (
+        announcement_proof["patch_sha256"] != announcement["patch_sha256"]
+        or announcement_proof["files"] != expected_announcement
+        or announcement_proof["preserved"] != announcement["preserve"]
+    ):
+        raise RuntimeError("Installed announcement-state provenance mismatch")
+    for name, digest in {**expected_announcement, **announcement["preserve"]}.items():
+        if hashlib.sha256((package / name).read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"Installed announcement-state module mismatch: {name}")
     frontend_root = root / "playback_profile_frontend"
     frontend = json.loads((frontend_root / "manifest.json").read_text())
     diagnostic = json.loads((frontend_root / "diagnostics.json").read_text())
@@ -74,6 +86,8 @@ def main():
         "python": sys.version,
         "server_source_commit": manifest["source_commit"],
         "server_files": actual,
+        "announcement_state_patch_sha256": announcement["patch_sha256"],
+        "announcement_state_files": expected_announcement,
         "frontend_version": expected_version,
         "frontend_source_commit": proof["source_commit"],
         "frontend_patch_sha256": proof["patch_sha256"],

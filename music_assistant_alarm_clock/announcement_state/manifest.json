@@ -1,0 +1,29 @@
+{
+  "base_release": "2.10.14-alarmclock.15",
+  "base_app_commit": "4a26f950d7af93fb5eba40e86580799a51300c4d",
+  "scope": "Reviewed .16 fallback-announcement state overlay on frozen .15 sources",
+  "patch_sha256": "30d3cd18fed0d45525b7157dd841391dec6b42a9914325510ccb017af2c1fc21",
+  "files": {
+    "models/player.py": {
+      "before": "c1131903b6df6646dedb73b2ac82444c658e237f2d04de14ae9c360209140e0e",
+      "after": "a0e8a219955a4d5167ae80bcced09486f646197fa0a5a913a68c9dd9339fdd92"
+    },
+    "controllers/players/announcements.py": {
+      "before": "7a735ec985e238cff82e8bd5f3ecbdae2a7eba63611659b57277771c0180a678",
+      "after": "c28f965cc99e628821aaadbbcb0a6b622ebcd68bfb1695568479ac14494b3d87"
+    },
+    "providers/alexa/__init__.py": {
+      "before": "9fcc249d38896e5d3f752f55774d23ffe82622449344e56412d64ccf3f5c99cb",
+      "after": "07a70f215cd362b75534bc7dc1d918828b04b72a8dec1cbe26031251cc420ee2"
+    }
+  },
+  "preserve": {
+    "providers/alexa/echo_state.py": "9e917a23be12ef48821895b9f04acf6a969c36ec02f0708be33d6e0972fb3e2f",
+    "controllers/player_queues/base.py": "8549114142b19073c08d406a19745e52be783579665056835c5c339ab4c73f08",
+    "controllers/player_queues/controller.py": "7a3f6b487ba39d54c4a2b6a15e28ef714504c04bd3a57d7f875600cc8477e26c",
+    "controllers/player_queues/state.py": "b0d520c91390397d1f48bcb91d33c1a8d29e564c87afe1ac721633815eaab57b",
+    "controllers/player_queues/queue_loader.py": "3d87f3e72fbcca874622c8edb0145114e64f77ecdb0eb6fefe2fa72de0f6190c",
+    "controllers/player_queues/media_resolver.py": "a2e5d78498c59896ac6463e407995810377bd589c7e886ee3f1c78625363b690",
+    "controllers/player_queues/playback_profile.py": "ffa187c5eb16a30feea39da5793b24966a20879ef80aae0194e18e233f4c00fa"
+  }
+}

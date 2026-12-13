@@ -38,6 +38,9 @@ COPY install_plex_connect_lifecycle.py plex_connect_lifecycle.json /tmp/
 RUN python -B /tmp/install_plex_connect_lifecycle.py && rm /tmp/install_plex_connect_lifecycle.py /tmp/plex_connect_lifecycle.json
 COPY install_playback_profile.py playback_profile.json /tmp/
 RUN python -B /tmp/install_playback_profile.py && rm /tmp/install_playback_profile.py /tmp/playback_profile.json
+COPY install_announcement_state.py /tmp/
+COPY announcement_state /tmp/announcement_state/
+RUN python -B /tmp/install_announcement_state.py && rm -r /tmp/install_announcement_state.py /tmp/announcement_state
 COPY --from=playback-frontend /wheel/ /tmp/playback-profile-frontend/
 COPY --from=playback-frontend /opt/frontend-build/bin/uv /tmp/playback-profile-frontend/uv
 COPY playback_profile_frontend/install.py /tmp/playback-profile-frontend/
