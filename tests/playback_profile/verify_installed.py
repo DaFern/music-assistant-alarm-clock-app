@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
@@ -17,10 +18,14 @@ def main():
     root = Path(__file__).resolve().parents[2] / "music_assistant_alarm_clock"
     manifest = json.loads((root / "playback_profile.json").read_text())
     package = Path(importlib.util.find_spec("music_assistant").origin).parent
+    stream = runpy.run_path(str(root / "stream_state/provenance.py"))
+    stream_proof = stream["verify_build_proof"](
+        package, Path("/opt/stream-state/BUILD_PROOF.json")
+    )
     actual = {}
     for name, record in manifest["files"].items():
         actual[name] = hashlib.sha256((package / name).read_bytes()).hexdigest()
-        if actual[name] != record["after"]:
+        if actual[name] != stream["expected_digest"](name, record["after"]):
             raise RuntimeError(f"Installed playback module mismatch: {name}")
     announcement = json.loads((root / "announcement_state/manifest.json").read_text())
     announcement_proof = json.loads(Path("/opt/announcement-state/BUILD_PROOF.json").read_text())
@@ -32,7 +37,7 @@ def main():
     ):
         raise RuntimeError("Installed announcement-state provenance mismatch")
     for name, digest in {**expected_announcement, **announcement["preserve"]}.items():
-        if hashlib.sha256((package / name).read_bytes()).hexdigest() != digest:
+        if hashlib.sha256((package / name).read_bytes()).hexdigest() != stream["expected_digest"](name, digest):
             raise RuntimeError(f"Installed announcement-state module mismatch: {name}")
     frontend_root = root / "playback_profile_frontend"
     frontend = json.loads((frontend_root / "manifest.json").read_text())
@@ -88,6 +93,7 @@ def main():
         "server_files": actual,
         "announcement_state_patch_sha256": announcement["patch_sha256"],
         "announcement_state_files": expected_announcement,
+        "stream_state": stream_proof,
         "frontend_version": expected_version,
         "frontend_source_commit": proof["source_commit"],
         "frontend_patch_sha256": proof["patch_sha256"],

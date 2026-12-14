@@ -41,6 +41,9 @@ RUN python -B /tmp/install_playback_profile.py && rm /tmp/install_playback_profi
 COPY install_announcement_state.py /tmp/
 COPY announcement_state /tmp/announcement_state/
 RUN python -B /tmp/install_announcement_state.py && rm -r /tmp/install_announcement_state.py /tmp/announcement_state
+COPY install_stream_state.py /tmp/
+COPY stream_state /tmp/stream_state/
+RUN python -B /tmp/install_stream_state.py && rm -r /tmp/install_stream_state.py /tmp/stream_state
 COPY --from=playback-frontend /wheel/ /tmp/playback-profile-frontend/
 COPY --from=playback-frontend /opt/frontend-build/bin/uv /tmp/playback-profile-frontend/uv
 COPY playback_profile_frontend/install.py /tmp/playback-profile-frontend/

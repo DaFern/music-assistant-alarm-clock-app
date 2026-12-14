@@ -1,3 +1,40 @@
+# Music Assistant — 2.10.14-alarmclock.17
+
+Preserves actionable Plex reauthorization failures instead of converting them to
+missing tracks, and withdraws unconfirmed direct Echo flow state after delivery
+has disappeared and its buffered-audio grace has elapsed.
+
+The new poll-side check requires the same native player, queue/session, URL,
+media object, command generation and producer log. Active delivery, accepted
+matching Echo observations, announcements, groups, foreign sources and in-flight
+actions protect playback. Unknown live durations are not guessed. This is a
+withdrawal of MA's optimistic state, not a claim that physical/native Echo audio
+has stopped; no device commands or background retries are added.
+
+A runtime-only fault marker preserves queue items/order, ownership/profile,
+parked/resume positions and history. Inferred Idle does not credit or finish a
+track, mark the queue ended, refill it or automatically resume it. An explicit
+new play resets the marker. Existing eligible-provider selection, permissions,
+rate-limit priority and genuine missing-item behavior remain intact.
+
+The six-module, hash-guarded overlay follows all `.16` layers in Docker.
+Cumulative native verifiers require every reviewed before/after link and final
+hash, not a permissive hash allowlist. Native recipe fixtures reconstruct only
+checksum-verified `.16` input bytes from the installed image, without a host
+cache. The immutable base, dependencies, frontend recipe and existing CI
+workflow remain unchanged; new tests use its existing integration discovery.
+
+Local preparation passed 37 focused tests plus existing regressions (1,293
+selection executions, six expected skips; counts include repeated announcement
+selection). Additional release/provenance guards and native amd64/arm64 builds
+gate publication. No physical-device acceptance is implied by tests or startup.
+
+**Expired Plex credentials still require normal UI reauthorization.** This
+release neither changes credentials nor repairs queue entries already marked
+unavailable. No bedtime-script, queue, permission, Kiosk or HA Core changes.
+Back up the existing Music Assistant app immediately before update; the update
+restarts only that app once and briefly interrupts listening/alarms.
+
 # Music Assistant — 2.10.14-alarmclock.16
 
 Fixes a fallback Alexa announcement leaving Music Assistant optimistically

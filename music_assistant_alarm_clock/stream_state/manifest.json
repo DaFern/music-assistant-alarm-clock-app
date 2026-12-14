@@ -1,0 +1,46 @@
+{
+  "base_release": "2.10.14-alarmclock.16",
+  "base_app_commit": "0253e2a0ac28f27919792f182ae851700d846041",
+  "scope": "Reviewed .17 stream-state overlay on the frozen cumulative .16 package",
+  "helper_sha256": "d5258bca0376d5d14b6b096ddebea03eba44261bc8b88c3530f1f12a32e8daae",
+  "files": {
+    "controllers/player_queues/controller.py": {
+      "before": "7a3f6b487ba39d54c4a2b6a15e28ef714504c04bd3a57d7f875600cc8477e26c",
+      "after": "8a8b82b3822f964735ffcd571a5fd6950f3e66ac896ff7ca28449b3dc76190ab"
+    },
+    "controllers/player_queues/playback_tracker.py": {
+      "before": "5eee4fb5f4dda31529e64ce2dab8e41b08625affb8c19098929106c1dd7af5ec",
+      "after": "a408b91afab5bab4d7136a2191b91c2a62021740f16586f347092c37c3fc86d1"
+    },
+    "controllers/player_queues/state.py": {
+      "before": "b0d520c91390397d1f48bcb91d33c1a8d29e564c87afe1ac721633815eaab57b",
+      "after": "2ffe69ce7aa9edc7e7f7d8109b02a7a0ad8c0cbed6fe0bde4696ca76d18384f4"
+    },
+    "controllers/streams/audio.py": {
+      "before": "190e96f058456674fb0c04f0884fd84fe9da8f2643a8c761c21df84eab1cbb21",
+      "after": "7c0ff841d0b967626752e7dcf33c8862e35a6bfd62d4bb52ee78cb3a5b2ceee8"
+    },
+    "providers/alexa/__init__.py": {
+      "before": "07a70f215cd362b75534bc7dc1d918828b04b72a8dec1cbe26031251cc420ee2",
+      "after": "14763b8b3360d5259ad4405c0354e476d320f745d88ac5577242d1bcc1b460c2"
+    },
+    "providers/alexa/flow_state.py": {
+      "before": null,
+      "after": "d5258bca0376d5d14b6b096ddebea03eba44261bc8b88c3530f1f12a32e8daae"
+    }
+  },
+  "preserve": {
+    "controllers/player_queues/alexa_recovery_timeline.py": "2edf730f62096922a8275c29f139499a82ded025b07cfa64bab06be7ba8a6b4d",
+    "controllers/player_queues/base.py": "8549114142b19073c08d406a19745e52be783579665056835c5c339ab4c73f08",
+    "controllers/player_queues/media_resolver.py": "a2e5d78498c59896ac6463e407995810377bd589c7e886ee3f1c78625363b690",
+    "controllers/player_queues/playback_profile.py": "ffa187c5eb16a30feea39da5793b24966a20879ef80aae0194e18e233f4c00fa",
+    "controllers/player_queues/queue_loader.py": "3d87f3e72fbcca874622c8edb0145114e64f77ecdb0eb6fefe2fa72de0f6190c",
+    "controllers/players/announcements.py": "c28f965cc99e628821aaadbbcb0a6b622ebcd68bfb1695568479ac14494b3d87",
+    "controllers/streams/controller.py": "703050783b971bdaec2cf0373932ffdbbd1bbba5b628bf2874f9d31f7f8c787d",
+    "models/player.py": "a0e8a219955a4d5167ae80bcced09486f646197fa0a5a913a68c9dd9339fdd92",
+    "providers/alexa/echo_state.py": "9e917a23be12ef48821895b9f04acf6a969c36ec02f0708be33d6e0972fb3e2f",
+    "providers/plex/__init__.py": "26c1c510107cadf0a1be012fc9cb2d9c2d9f44804b8e70116815fa66ec114f20",
+    "providers/plex/profiles.py": "de5f01df62eee3f6ed08ab7b32a3f6ce211ecad6885c300b11fdff7521b2c6b3",
+    "providers/plex/setup_flow.py": "506b3c668acecf3aeb96cacf234b0f03944ea5b84d24ce95b41209cba8de5a88"
+  }
+}

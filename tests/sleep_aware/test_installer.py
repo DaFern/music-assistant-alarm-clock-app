@@ -82,9 +82,13 @@ class InstallerTests(unittest.TestCase):
             "controllers/player_queues/controller.py"
         ]
         self.assertEqual(profile["before"], INSTALLER["AFTER"])
+        stream = runpy.run_path(str(APP / "stream_state/provenance.py"))
+        expected = stream["expected_digest"](
+            "controllers/player_queues/controller.py", profile["after"]
+        )
         self.assertEqual(hashlib.sha256((
             package / "controllers/player_queues/controller.py").read_bytes()).hexdigest(),
-            profile["after"])
+            expected)
 
 
 if __name__ == "__main__":
