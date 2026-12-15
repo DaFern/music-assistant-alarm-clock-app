@@ -1,3 +1,35 @@
+# Music Assistant — 2.10.14-alarmclock.18
+
+Prevents native Alexa playback requests from running without their playback
+mutex while an older operation is still retrying or cleaning up. Previously,
+the 30-second unlocked fallback could let a delayed old Stop interrupt a newly
+accepted playlist.
+
+Native Alexa playback now waits up to **120 seconds total**, proceeding as soon
+as ownership is available. If still busy, the request fails with an actionable
+error without entering the command body. Other providers and non-playback
+purposes retain their existing 30-second fallback. Re-entrancy, waiter
+cancellation, volume independence and group cleanup remain intact.
+
+No older announcement is cancelled/preempted, no automatic Resume is added,
+and Amazon retry behavior is unchanged. This is an ordering/safety fix, not a
+guarantee of playback during an Amazon outage. The bedtime scripts are unchanged.
+
+Only one runtime method and a timeout constant change, in one packaged module.
+The separately hash-guarded installer follows the frozen `.17` layers; native
+checks require the exact final source and build proof. All earlier Plex, Echo,
+profile/permission, queue, chapter, history, Autoplay, catalogue, alarm and
+frontend fixes remain intact. No dependency, credential or Core changes.
+
+Local preparation passed 26 focused tests and the recorded broader selections
+(1,366 executions, five expected skips, no failures; selections overlap).
+Release installer/provenance tests and exact-commit native amd64/arm64 CI gate
+publication. Mocked-I/O race tests and startup checks are not physical bedtime
+handoff acceptance.
+
+Create a fresh app-only backup immediately before updating. The update restarts
+Music Assistant once and briefly interrupts listening/alarms, not Home Assistant.
+
 # Music Assistant — 2.10.14-alarmclock.17
 
 Preserves actionable Plex reauthorization failures instead of converting them to

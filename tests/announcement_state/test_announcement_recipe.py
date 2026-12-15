@@ -59,7 +59,7 @@ class RecipeTests(unittest.TestCase):
         self.assertIn("RUN python -B /tmp/install_announcement_state.py", docker)
         self.assertLess(docker.index("RUN python -B /tmp/install_playback_profile.py"),
                         docker.index("RUN python -B /tmp/install_announcement_state.py"))
-        self.assertIn('version: "2.10.14-alarmclock.17"', (APP / "config.yaml").read_text())
+        self.assertIn('version: "2.10.14-alarmclock.18"', (APP / "config.yaml").read_text())
         profile = json.loads((APP / "playback_profile.json").read_text())
         for name, record in profile["files"].items():
             self.assertEqual(manifest["preserve"][name], record["after"])

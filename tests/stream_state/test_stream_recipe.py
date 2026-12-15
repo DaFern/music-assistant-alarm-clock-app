@@ -52,7 +52,7 @@ class RecipeTests(unittest.TestCase):
         self.assertIn("RUN python -B /tmp/install_stream_state.py", docker)
         self.assertLess(docker.index("RUN python -B /tmp/install_announcement_state.py"),
                         docker.index("RUN python -B /tmp/install_stream_state.py"))
-        self.assertIn('version: "2.10.14-alarmclock.17"', (APP / "config.yaml").read_text())
+        self.assertIn('version: "2.10.14-alarmclock.18"', (APP / "config.yaml").read_text())
 
     def test_prepare_preflights_without_writing_or_accepting_a_second_apply(self):
         with tempfile.TemporaryDirectory() as directory:
