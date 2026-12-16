@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: DaFern/HA-Alarm-Clock
-          ref: "a04adddc205ebb2b88a4bc759ab7406d8fabc3a6"
+          ref: "8b1bfa036558a269f79da8870a46a6d51948c20e"
           path: alarm-project
           persist-credentials: false
       - name: Build hash-guarded recovery app

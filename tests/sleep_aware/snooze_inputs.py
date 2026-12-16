@@ -13,22 +13,6 @@ CONTROLLER = "controllers/player_queues/controller.py"
 MIXER = "helpers/one_shot_briefing.py"
 
 
-def tested_template(root, module):
-    """Advance the workflow's frozen a04addd inputs to the exact 8b1bfa0 sources."""
-    name, expected = {
-        CONTROLLER: ("alarm_commands.py.txt", "7fe8dcafe8de80afe965ba61a4caebed2def0f44ec9f5994d56363df2080f4d5"),
-        MIXER: ("adapter.py", "bc23bf6502c1372734f81bd88d5a6f3fcc973d5eb873c286d0adae99158050a6"),
-    }[module]
-    text = (root / name).read_text()
-    for old, new in json.loads((APP / "guarded_snooze.json").read_text())["files"][module]["edits"]:
-        if text.count(old) != 1:
-            raise ValueError(f"Unexpected alarm fixture: {name}")
-        text = text.replace(old, new, 1)
-    if hashlib.sha256(text.encode()).hexdigest() != expected:
-        raise ValueError(f"Fixture differs from {REV}: {name}")
-    return text
-
-
 def controller():
     fixture = runpy.run_path(str(Path(__file__).with_name("test_installer.py")))
     text = fixture["INSTALLER"]["candidate"](fixture["dot9"]().encode())

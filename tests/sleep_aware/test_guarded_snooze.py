@@ -32,7 +32,7 @@ class GuardedSnoozeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 INSTALL["transform"](inputs.CONTROLLER, invalid)
         if ALARM.exists():
-            expected = methods("class Host:\n" + inputs.tested_template(ALARM, inputs.CONTROLLER))
+            expected = methods("class Host:\n" + (ALARM / "alarm_commands.py.txt").read_text())
             self.assertEqual({name: after[name] for name in expected}, expected)
 
     def test_mixer_drift_fails_before_controller_write(self):
@@ -52,10 +52,11 @@ class GuardedSnoozeTests(unittest.TestCase):
     def test_release_matches_ci_and_preserves_overlay_order(self):
         recipe = json.loads((APP / "guarded_snooze.json").read_text())
         self.assertEqual(recipe["alarm_commit"], inputs.REV)
+        self.assertIn(inputs.REV, (APP.parent / ".github/workflows/alexa-offset-recovery.yml").read_text())
         docker = (APP / "Dockerfile").read_text()
         self.assertLess(docker.index("RUN python -B /tmp/install_alexa_handoff.py"),
                         docker.index("RUN python -B /tmp/install_guarded_snooze.py"))
         if ALARM.exists():
-            mixer = inputs.tested_template(ALARM, inputs.MIXER).encode()
+            mixer = (ALARM / "adapter.py").read_bytes()
             previous = INSTALL["transform"](inputs.MIXER, mixer, reverse=True)
             self.assertEqual(INSTALL["transform"](inputs.MIXER, previous), mixer)

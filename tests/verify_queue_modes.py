@@ -29,10 +29,8 @@ def methods(source, *, chapter_pause_lock=False):
 workspace = Path(__file__).resolve().parents[1]
 alarm_project = Path(os.environ.get("ALARM_PROJECT_ROOT", workspace / "alarm-project"))
 root = alarm_project / "prototypes/ma_one_shot"
-inputs = runpy.run_path(str(workspace / "tests/sleep_aware/snooze_inputs.py"))
-commands = inputs["tested_template"](root, inputs["CONTROLLER"])
 expected = methods("class Host:\n" + (root / "test_commands.py.txt").read_text()
-                   + "\n" + commands)
+                   + "\n" + (root / "alarm_commands.py.txt").read_text())
 installed = methods(inspect.getsource(PlayerQueuesController))
 for name, body in expected.items():
     assert installed.get(name) == body, f"Installed method differs: {name}"
