@@ -33,7 +33,9 @@ class RecipeTests(unittest.TestCase):
         else:
             spec = importlib.util.find_spec("music_assistant")
             self.assertIsNotNone(spec)
-            sources = PROVENANCE["baseline_sources"](Path(spec.origin).parent)
+            snooze = runpy.run_path(str(APP / "install_guarded_snooze.py"))
+            with snooze["baseline"](Path(spec.origin).parent) as previous:
+                sources = PROVENANCE["baseline_sources"](previous)
         for name, raw in sources.items():
             path = package / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +54,7 @@ class RecipeTests(unittest.TestCase):
         self.assertIn("RUN python -B /tmp/install_stream_state.py", docker)
         self.assertLess(docker.index("RUN python -B /tmp/install_announcement_state.py"),
                         docker.index("RUN python -B /tmp/install_stream_state.py"))
-        self.assertIn('version: "2.10.14-alarmclock.18"', (APP / "config.yaml").read_text())
+        self.assertIn('version: "2.10.14-alarmclock.19"', (APP / "config.yaml").read_text())
 
     def test_prepare_preflights_without_writing_or_accepting_a_second_apply(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -29,7 +29,9 @@ class HandoffRecipeTests(unittest.TestCase):
         else:
             spec = importlib.util.find_spec("music_assistant")
             self.assertIsNotNone(spec)
-            sources = PROVENANCE["baseline_sources"](Path(spec.origin).parent)
+            snooze = runpy.run_path(str(APP / "install_guarded_snooze.py"))
+            with snooze["baseline"](Path(spec.origin).parent) as previous:
+                sources = PROVENANCE["baseline_sources"](previous)
         for name in set(manifest["files"]) | set(manifest["preserve"]):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -51,7 +53,7 @@ class HandoffRecipeTests(unittest.TestCase):
         self.assertIn("RUN python -B /tmp/install_alexa_handoff.py", docker)
         self.assertLess(docker.index("RUN python -B /tmp/install_stream_state.py"),
                         docker.index("RUN python -B /tmp/install_alexa_handoff.py"))
-        self.assertIn('version: "2.10.14-alarmclock.18"', (APP / "config.yaml").read_text())
+        self.assertIn('version: "2.10.14-alarmclock.19"', (APP / "config.yaml").read_text())
 
     def test_transform_checks_all_inputs_without_writing_and_rejects_duplicate_apply(self):
         with tempfile.TemporaryDirectory() as directory:

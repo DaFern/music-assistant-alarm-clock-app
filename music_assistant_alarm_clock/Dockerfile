@@ -47,6 +47,8 @@ RUN python -B /tmp/install_stream_state.py && rm -r /tmp/install_stream_state.py
 COPY install_alexa_handoff.py /tmp/
 COPY alexa_handoff /tmp/alexa_handoff/
 RUN python -B /tmp/install_alexa_handoff.py && rm -r /tmp/install_alexa_handoff.py /tmp/alexa_handoff
+COPY install_guarded_snooze.py guarded_snooze.json /tmp/
+RUN python -B /tmp/install_guarded_snooze.py && rm /tmp/install_guarded_snooze.py /tmp/guarded_snooze.json
 COPY --from=playback-frontend /wheel/ /tmp/playback-profile-frontend/
 COPY --from=playback-frontend /opt/frontend-build/bin/uv /tmp/playback-profile-frontend/uv
 COPY playback_profile_frontend/install.py /tmp/playback-profile-frontend/

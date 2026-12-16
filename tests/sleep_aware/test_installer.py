@@ -86,6 +86,8 @@ class InstallerTests(unittest.TestCase):
         expected = stream["expected_digest"](
             "controllers/player_queues/controller.py", profile["after"]
         )
+        snooze = runpy.run_path(str(APP / "install_guarded_snooze.py"))
+        expected = snooze["expected_digest"]("controllers/player_queues/controller.py", expected)
         self.assertEqual(hashlib.sha256((
             package / "controllers/player_queues/controller.py").read_bytes()).hexdigest(),
             expected)

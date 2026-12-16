@@ -1,4 +1,13 @@
-# Music Assistant — 2.10.14-alarmclock.18
+# Music Assistant — 2.10.14-alarmclock.19
+
+Adds `guarded_snooze` for HA Alarm Clock [issue #8](https://github.com/DaFern/HA-Alarm-Clock/issues/8).
+Pair with HA Alarm Clock `8b1bfa0`. After an uncertain stop the companion can
+reconcile the original alarm session and recognise a confirmed manual pause.
+Recovered wake-ups check the queue again under its playback lock and consume
+the release once. A takeover or missing release prevents the recovered start.
+Updating this app restarts Music Assistant, interrupting playback.
+
+## 2.10.14-alarmclock.18
 
 Prevents native Alexa playback requests from running without their playback
 mutex while an older operation is still retrying or cleaning up. Previously,

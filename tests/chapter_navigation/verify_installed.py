@@ -29,8 +29,10 @@ def main():
                 raise RuntimeError(f"Playback overlay does not preserve the chapter input: {name}")
             expected[name] = record["after"]
     stream = runpy.run_path(str(root / "music_assistant_alarm_clock/stream_state/provenance.py"))
+    snooze = runpy.run_path(str(root / "music_assistant_alarm_clock/install_guarded_snooze.py"))
     for name, digest in tuple(expected.items()):
-        expected[name] = stream["expected_digest"]("controllers/player_queues/" + name, digest)
+        module = "controllers/player_queues/" + name
+        expected[name] = snooze["expected_digest"](module, stream["expected_digest"](module, digest))
     package = Path(inspect.getfile(PlayerQueuesController)).parent
     actual = {name: hashlib.sha256((package / name).read_bytes()).hexdigest() for name in expected}
     if actual != expected:

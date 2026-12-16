@@ -1,0 +1,49 @@
+{
+  "alarm_commit": "8b1bfa036558a269f79da8870a46a6d51948c20e",
+  "files": {
+    "controllers/player_queues/controller.py": {
+      "before": "8a8b82b3822f964735ffcd571a5fd6950f3e66ac896ff7ca28449b3dc76190ab",
+      "after": "55bad3a8dcd7d8a029820ed6c000649791b66a81209d5872106eb820b4c5fc3c",
+      "edits": [
+        [
+          "                \"stalled_playback_recovery\",\n                \"sleep_aware_replay\",\n            ],\n            \"queue_modes\": {\n",
+          "                \"stalled_playback_recovery\",\n                \"sleep_aware_replay\",\n                \"guarded_snooze\",\n            ],\n            \"queue_modes\": {\n"
+        ],
+        [
+          "        music_gain: float = 0.25, speech_delay: int = 0, volume_level: int = 20,\n        queue_modes: dict[str, Any] | None = None,\n    ) -> dict[str, Any]:\n        \"\"\"Start a selected library song, optionally with one finite delayed briefing.\"\"\"\n",
+          "        music_gain: float = 0.25, speech_delay: int = 0, volume_level: int = 20,\n        queue_modes: dict[str, Any] | None = None,\n        snooze_release: str | None = None,\n    ) -> dict[str, Any]:\n        \"\"\"Start a selected library song, optionally with one finite delayed briefing.\"\"\"\n"
+        ],
+        [
+          "            queue = self._queue_data[queue_id].queue\n            prior = queue.current_item\n            resume = (queue.state == PlaybackState.PLAYING\n                      and player.state.playback_state == PlaybackState.PLAYING\n",
+          "            queue = self._queue_data[queue_id].queue\n            prior = queue.current_item\n            if snooze_release is not None:\n                # Consume under the queue lock after all track/speech preparation.\n                # A cached release alone says nothing about *current* playback.\n                guard = mixer.snooze_guards.pop((queue_id, snooze_release), None)\n                current = (self._queue_data[queue_id].session_id,\n                           prior.queue_item_id if prior is not None else None)\n                expected_state = PlaybackState.IDLE if current == (None, None) else PlaybackState.PLAYING\n                if (guard != current or not player.state.available\n                        or queue.state != expected_state or player.state.playback_state != expected_state\n                        or player.state.active_source not in (None, queue_id)\n                        or player.state.active_group or player.state.synced_to\n                        or player.state.type == PlayerType.GROUP or len(player.state.group_members or ()) > 1):\n                    raise InvalidDataError(\"Playback changed after snooze; other audio was left alone\")\n            resume = (queue.state == PlaybackState.PLAYING\n                      and player.state.playback_state == PlaybackState.PLAYING\n"
+        ],
+        [
+          "            return dict(mixer.alarm_releases[key])\n        segment = mixer.alarm_segments.get(key)\n        if action in (\"status\", \"restart\", \"recover\", \"replay\") and segment and segment.get(\"command_pending\") is True:\n            return {\"protocol\": 2, \"owned\": False, \"command_pending\": True}\n",
+          "            return dict(mixer.alarm_releases[key])\n        segment = mixer.alarm_segments.get(key)\n        if action == \"snooze\" and segment and segment.get(\"command_pending\"):\n            return {\"protocol\": 2, \"owned\": False, \"command_pending\": True}\n        if action in (\"status\", \"restart\", \"recover\", \"replay\") and segment and segment.get(\"command_pending\") is True:\n            return {\"protocol\": 2, \"owned\": False, \"command_pending\": True}\n"
+        ],
+        [
+          "        owner = mixer.owner(queue_id, run_id, data.session_id)\n        current = data.queue.current_item\n        if (owner is None or player is None\n                or (not owner.get(\"preserve_queue\") and len(data.items) != 1)\n",
+          "        owner = mixer.owner(queue_id, run_id, data.session_id)\n        current = data.queue.current_item\n        # MA tears down the session even when the player stop raises. An\n        # unchanged mixer binding is proof of the original session; a later\n        # manual Pause instead needs matching paused queue and player reports.\n        failed_session = segment.get(\"failed_stop_session\") if segment else None\n        retained = (mixer.owner(queue_id, run_id, failed_session)\n                    if failed_session and data.session_id is None else None)\n        manual_pause = bool(segment and player\n            and (segment.get(\"dismiss_requested\") or (failed_session and data.session_id is None))\n            and data.session_id in (None, segment.get(\"stop_session_id\"))\n            and data.queue.state == player.state.playback_state == PlaybackState.PAUSED)\n        if (action == \"snooze\" and owner is None and segment and (retained or manual_pause)\n                and not segment.get(\"command_pending\") and player and player.state.available\n                and current and current.queue_item_id == segment[\"item_id\"]\n                and any(item.queue_item_id == segment[\"item_id\"] for item in data.items)\n                and player.state.active_source in (None, queue_id)\n                and not player.state.active_group and not player.state.synced_to\n                and player.state.type != PlayerType.GROUP and len(player.state.group_members or ()) <= 1):\n            owner = dict(retained or segment, paused_release=manual_pause)\n            mixer.bind_owner(queue_id, data.session_id, owner)\n        if (owner is None or player is None\n                or (not owner.get(\"preserve_queue\") and len(data.items) != 1)\n"
+        ],
+        [
+          "        session_id = data.session_id\n        mixer.cancel(queue_id, run_id)\n        await self._handle_stop(queue_id)\n        if data.session_id is not None or mixer.owner(queue_id, run_id, session_id) is None:\n            return {\"protocol\": 2, \"owned\": False}\n",
+          "        session_id = data.session_id\n        mixer.cancel(queue_id, run_id)\n        try:\n            await self._handle_stop(queue_id)\n        except BaseException:\n            segment = mixer.alarm_segments.get((queue_id, run_id))\n            if segment and session_id and data.session_id is None:\n                segment[\"failed_stop_session\"] = session_id\n            raise\n        if data.session_id is not None or mixer.owner(queue_id, run_id, session_id) is None:\n            return {\"protocol\": 2, \"owned\": False}\n"
+        ],
+        [
+          "                result.update(state=\"playing\", restored=True)\n            await self._restore_alarm_queue_modes(queue_id, owner.get(\"queue_modes\"))\n        except BaseException:\n            # Record uncertainty before returning/raising. Never retry a restore\n",
+          "                result.update(state=\"playing\", restored=True)\n            await self._restore_alarm_queue_modes(queue_id, owner.get(\"queue_modes\"))\n            if not result[\"restored\"] or (data.session_id is not None and data.queue.current_item\n                    and data.queue.current_item.queue_item_id == prior_id):\n                mixer.snooze_guards[key] = (data.session_id, prior_id) if result[\"restored\"] else (None, None)\n                result[\"guarded_snooze\"] = True\n                if owner.get(\"paused_release\"):\n                    result[\"paused_release\"] = True\n        except BaseException:\n            # Record uncertainty before returning/raising. Never retry a restore\n"
+        ]
+      ]
+    },
+    "helpers/one_shot_briefing.py": {
+      "before": "2f9330b9ede0b84dd6d3de4acd289c3aff93a8175964f1cb08b7eec37acab4a4",
+      "after": "bc23bf6502c1372734f81bd88d5a6f3fcc973d5eb873c286d0adae99158050a6",
+      "edits": [
+        [
+          "        self._alarm_starts: set[tuple[str, str]] = set()\n        self.alarm_releases: dict[tuple[str, str], dict[str, Any]] = {}\n        self.alarm_segments: dict[tuple[str, str], dict[str, Any]] = {}\n        self._owners: dict[str, dict[str, Any]] = {}\n",
+          "        self._alarm_starts: set[tuple[str, str]] = set()\n        self.alarm_releases: dict[tuple[str, str], dict[str, Any]] = {}\n        self.snooze_guards: dict[tuple[str, str], tuple[Any, Any]] = {}\n        self.alarm_segments: dict[tuple[str, str], dict[str, Any]] = {}\n        self._owners: dict[str, dict[str, Any]] = {}\n"
+        ]
+      ]
+    }
+  }
+}
