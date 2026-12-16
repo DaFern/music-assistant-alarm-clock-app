@@ -19,11 +19,17 @@ class PreservedDot4Tests(unittest.TestCase):
     def test_pinned_dot4_alarm_and_recovery_methods_unchanged(self):
         manifest = json.loads((
             ROOT / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
-        # Only these three reviewed alarm methods changed in the additive .10
-        # step; every other .4 method keeps its original strict AST hash.
+        # Layer .10 and the four .19 AST hashes from HA Alarm Clock 8b1bfa0
+        # over the original .4 expectations; retain every other strict hash.
         update = runpy.run_path(str(
             ROOT / "music_assistant_alarm_clock/install_sleep_aware_replay.py"))
         expected_methods = {**manifest["preserved_methods"], **update["METHOD_UPDATES"]}
+        expected_methods.update({
+            "alarm_capabilities": "7683dc97cfac6e2032b5050c7e28e84f594e08dd0a58cf7e56c1b951ae78ef8c",
+            "alarm_start": "2ea7166ab4dafe13ec8c05e1d56094b3af808b1c27394af0315bb7dd5475da79",
+            "alarm_control": "e7e8f4683b1b409d77fb7df1a0a23d943b1137ddabcad9ae9749549777d28707",
+            "_alarm_release": "47c1ba782ab4eddaaa2f73a4b9926d74efa38aa45d62d08199cdf10a5e3304f8",
+        })
         for name, expected in expected_methods.items():
             with self.subTest(method=name):
                 method = inspect.unwrap(getattr(PlayerQueuesController, name))
