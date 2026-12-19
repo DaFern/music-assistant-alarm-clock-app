@@ -1,15 +1,12 @@
-"""Exercise installed Alexa recovery alongside the upstream 2.10.14 restart guards."""
+"""Exercise installed Alexa recovery alongside the upstream 2.11 restart guards."""
 
-import ast
 import asyncio
-import inspect
-import json
-from pathlib import Path
 from types import SimpleNamespace as N
 import unittest
 from unittest.mock import AsyncMock, Mock
 
 from music_assistant_models.enums import PlaybackState
+from music_assistant.controllers.player_queues.alexa_recovery_timeline import remember_flow
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
 
 
@@ -25,6 +22,8 @@ class Controller:
     _lost_flow_stream_restartable = PlayerQueuesController._lost_flow_stream_restartable
     _get_flow_queue_stream_index = PlayerQueuesController._get_flow_queue_stream_index
     _verify_alexa_flow_restart = PlayerQueuesController._verify_alexa_flow_restart
+    _position_is_reliable = staticmethod(PlayerQueuesController._position_is_reliable)
+    _show_play_action = PlayerQueuesController._show_play_action
 
 
 def fixture():
@@ -42,15 +41,19 @@ def fixture():
     ]
     data = N(
         queue=queue, session_id="session", flow_buffer_completed=None,
-        play_action_refcount=0,
+        play_action_refcount=0, halted_by_command=False, transitioning=False,
         flow_mode_stream_log=[
-            N(queue_item_id="one", seconds_streamed=100),
-            N(queue_item_id="two", seconds_streamed=None),
+            N(queue_item_id="one", seconds_streamed=100, seek_position=20),
+            N(queue_item_id="two", seconds_streamed=None, seek_position=0),
         ],
     )
-    player = N(
-        provider=N(domain="alexa"), state=N(active_group=None, synced_to=None),
+    protocol = N(
+        provider=N(domain="alexa"),
         _last_stream_url="http://internal:8097" + STREAM,
+    )
+    player = N(
+        offline_by_power_control=False, provider="alexa--office",
+        state=N(active_group=None, synced_to=None), resolve_output_protocol=lambda: protocol,
     )
     lock = asyncio.Lock()
     controller._queue_data = {QUEUE: data}
@@ -77,7 +80,7 @@ def fixture():
     def start_new_session(*_args, **_kwargs):
         assert lock.locked(), "Recovery must dispatch under the playback lock"
         data.session_id = "new-session"
-        player._last_stream_url = player._last_stream_url.replace("session/", "new-session/")
+        protocol._last_stream_url = protocol._last_stream_url.replace("session/", "new-session/")
 
     controller._play_index = AsyncMock(side_effect=start_new_session)
     controller.resume = AsyncMock(side_effect=start_new_session)
@@ -85,6 +88,20 @@ def fixture():
 
 
 class InstalledCompatibilityTests(unittest.IsolatedAsyncioTestCase):
+    def test_timeline_follows_output_even_when_player_provider_differs(self):
+        controller, data, player = fixture()
+        player.provider = "sendspin--office"
+        remember_flow(controller, QUEUE, data.session_id)
+        self.assertEqual(len(controller._alexa_flow_snapshots[QUEUE][1]), 1)
+
+    def test_other_or_missing_outputs_skip_alexa_history(self):
+        for output in (N(provider=N(domain="sendspin")), None):
+            with self.subTest(output=output):
+                controller, data, player = fixture()
+                player.resolve_output_protocol = Mock(return_value=output)
+                remember_flow(controller, QUEUE, data.session_id)
+                self.assertFalse(getattr(controller, "_alexa_flow_snapshots", {}))
+
     async def test_upstream_restart_wins_and_old_alexa_event_is_rejected(self):
         controller, _, _ = fixture()
         await controller._restart_lost_flow_stream(QUEUE, "session")
@@ -120,30 +137,16 @@ class InstalledCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         controller._play_index.assert_not_awaited()
         controller.resume.assert_not_awaited()
 
-    def test_pinned_flow_mapper_matches_installed_upstream_method(self):
-        root = Path(__file__).resolve().parents[2]
-        pinned_source = (root / "tests/alexa_offset/pinned_flow_mapper.py").read_text()
-        # Preserve the exact .9 audiobook producer-offset fixes as well as the
-        # .7 reliable-paused-position guard below; .10 changes neither.
-        changes = json.loads((root / "music_assistant_alarm_clock/alexa_lost_flow_state.json").read_text())
-        mapper_edits = changes["controllers/player_queues/playback_tracker.py"][1:]
-        self.assertEqual(len(mapper_edits), 2)
-        for old, new in mapper_edits:
-            self.assertEqual(pinned_source.count(old), 1)
-            pinned_source = pinned_source.replace(old, new, 1)
-        pinned = ast.parse(pinned_source)
-        expected = next(node for node in ast.walk(pinned)
-                        if isinstance(node, ast.FunctionDef)
-                        and node.name == "_get_flow_queue_stream_index")
-        actual = ast.parse("class Host:\n" + inspect.getsource(
-            PlayerQueuesController._get_flow_queue_stream_index)).body[0].body[0]
-        guard = ast.parse('if not (player.state.playback_state == PlaybackState.PLAYING or ('
-                          'player.state.playback_state == PlaybackState.PAUSED and '
-                          'getattr(player, "echo_paused_position_reliable", False))): pass').body[0].test
-        self.assertEqual(ast.dump(actual.body[-2].test), ast.dump(guard))
-        actual.body[-2].test = expected.body[-2].test
-        self.assertEqual(ast.dump(actual, include_attributes=False),
-                         ast.dump(expected, include_attributes=False))
+    def test_paused_mapper_uses_producer_offset_only_for_a_confirmed_position(self):
+        controller, data, player = fixture()
+        controller.get_item(QUEUE, 0).streamdetails.seek_position = 85
+        player.playback_state = PlaybackState.PAUSED
+        player.corrected_elapsed_time = 5
+        protocol = player.resolve_output_protocol()
+        protocol.paused_position_reliable = False
+        self.assertEqual(controller._get_flow_queue_stream_index(data.queue, player), (0, 9999))
+        protocol.paused_position_reliable = True
+        self.assertEqual(controller._get_flow_queue_stream_index(data.queue, player), (0, 25))
 
 
 if __name__ == "__main__":

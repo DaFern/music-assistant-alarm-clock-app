@@ -20,12 +20,33 @@ from music_assistant_models.player_queue import PlayerQueue, PlayLogEntry
 from music_assistant_models.queue_item import QueueItem
 
 
+class EchoFixture(AlexaPlayer):
+    """Expose a single attached output as the speaker in this offline harness."""
+
+    flow_mode = True
+    player_id = "speaker"
+    name = "Speaker"
+    state = property(lambda self: self._state)
+    extra_data = property(lambda self: self._extra_data)
+    type = property(lambda self: self.state.type)
+    synced_to = active_group = None
+
+    def resolve_output_protocol(self):
+        return self
+
+
 class Harness:
     def __init__(self, *, delivered=True, seconds=120, elapsed=200):
         self.now = 0.0
-        self.player = p = AlexaPlayer.__new__(AlexaPlayer)
-        p._player_id = "speaker"
+        self.player = p = EchoFixture.__new__(EchoFixture)
+        p._player = p
+        p._protocol_id = "speaker"
+        p._playback_generation = 0
+        p._missing_flow = None
+        p._read_volume = AsyncMock()
+        p.attached_protocols = {"speaker": p}
         p._provider = NS()
+        p._volume_read_at = 0
         p.logger = Mock()
         p._extra_data = {}
         p._echo_reports = EchoPlaybackState()
@@ -81,12 +102,12 @@ class Harness:
 
         c.mass = p.mass = NS(
             player_queues=c,
-            players=NS(get_player=Mock(return_value=p)),
+            providers=[], cancel_task=Mock(), players=NS(get_player=Mock(return_value=p), get_playback_protocol=Mock(return_value=p)),
             streams=NS(
-                _open_item_streams={}, audio_processing=NS(clear=Mock()),
+                audio=Mock(), _queue_stream_requests=NS(_open_streams={}), audio_processing=NS(clear=Mock()),
                 is_smart_fades_active=Mock(return_value=False),
             ),
-            create_task=schedule,
+            create_task=schedule, get_task=Mock(return_value=None), loop=NS(time=time.monotonic),
         )
         p.update_state = Mock(side_effect=self.publish)
 
@@ -114,7 +135,7 @@ class Harness:
     def report(self, *, activity="PLAYING", offset=1000):
         return {
             "current": True, "playerId": "speaker",
-            "streamKey": stream_key(self.player._last_stream_url),
+            "streamKey": stream_key(self.player._last_stream_url, protocol_id="speaker", queue_id="speaker"),
             "offsetMs": offset, "ageSeconds": 0, "observedAt": time.time(),
             "reportId": "a" * 64, "activity": activity,
         }
@@ -185,7 +206,7 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_open_connection_even_after_producer_eof_protects_playback(self):
         h = Harness()
-        h.player.mass.streams._open_item_streams = {"speaker": [("session", object())]}
+        h.player.mass.streams._queue_stream_requests._open_streams = {"speaker": [("session", object())]}
         await h.poll()
         h.now = 9999
         await h.poll()
@@ -196,9 +217,9 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
         h = Harness()
         await h.poll()
         h.now = 44
-        h.player.mass.streams._open_item_streams = {"speaker": [("session", object())]}
+        h.player.mass.streams._queue_stream_requests._open_streams = {"speaker": [("session", object())]}
         await h.poll()
-        h.player.mass.streams._open_item_streams = {}
+        h.player.mass.streams._queue_stream_requests._open_streams = {}
         h.now = 46
         await h.poll()
         self.assertGreater(h.player._missing_flow.deadline, 90)
@@ -219,7 +240,7 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
         h.now = 100
         await h.poll(h.report(activity="STOPPED", offset=48000))
         self.assertEqual(h.player.playback_state, PlaybackState.PAUSED)
-        self.assertTrue(h.player.echo_paused_position_reliable)
+        self.assertTrue(h.player.paused_position_reliable)
         self.assertEqual(h.data.session_id, "session")
 
     async def test_missing_or_unrelated_feedback_is_not_accepted_as_a_playback_report(self):
@@ -317,7 +338,7 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
                 if mode == "live":
                     h.item.duration = None
                 elif mode == "registry":
-                    del h.player.mass.streams._open_item_streams
+                    del h.player.mass.streams._queue_stream_requests._open_streams
                 else:
                     h.data.flow_mode_stream_log[0].seconds_streamed = float("nan")
                 await h.poll()
@@ -412,7 +433,7 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
         h.data.flow_state_unconfirmed = "previous-failure"
         h.queues.mass.cancel_timer = Mock()
         h.queues._set_transitioning = Mock()
-        h.queues.mass.streams.audio = NS(briefings=NS(cancel_queue=Mock()))
+        h.queues.mass.streams.audio = NS(clear_crossfade_handover=Mock(), briefings=NS(cancel_queue=Mock()))
         h.queues.mass.streams.audio_processing.start_session = Mock()
         h.queues._get_resume_position = AsyncMock(return_value=0)
         h.queues._load_item = AsyncMock(side_effect=RuntimeError("offline test boundary"))
@@ -424,7 +445,7 @@ class MissingFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_streams_do_not_vouch_for_this_session(self):
         h = Harness()
-        h.player.mass.streams._open_item_streams = {"speaker": [("old", object())]}
+        h.player.mass.streams._queue_stream_requests._open_streams = {"speaker": [("old", object())]}
         await h.poll()
         self.assertIsNotNone(h.player._missing_flow)
 

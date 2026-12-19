@@ -186,7 +186,7 @@ async def test_unload_during_start_does_not_publish_or_resurrect_instance() -> N
         patch.object(plex_connect, "PlayerRemoteInstance", return_value=instance),
     ):
         startup = asyncio.create_task(provider._setup_player_instance())
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), 3)
         unload = asyncio.create_task(provider.unload())
         await asyncio.sleep(0)
         release.set()
@@ -284,7 +284,7 @@ async def test_same_provider_loads_are_serialized() -> None:
     release = asyncio.Event()
     calls = []
 
-    async def load(_conf: Any) -> None:
+    async def load(_conf: Any, *, auto_setup: bool) -> None:
         calls.append("load")
         entered.set()
         await release.wait()
@@ -292,7 +292,7 @@ async def test_same_provider_loads_are_serialized() -> None:
     config = MagicMock(instance_id="offline-provider")
     with patch.object(mass, "_load_provider_locked", side_effect=load):
         first = asyncio.create_task(mass._load_provider(config))
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), 3)
         second = asyncio.create_task(mass._load_provider(config))
         await asyncio.sleep(0)
         assert calls == ["load"]
@@ -308,11 +308,11 @@ async def test_different_provider_loads_remain_parallel() -> None:
     entered = set()
     both = asyncio.Event()
 
-    async def load(conf: Any) -> None:
+    async def load(conf: Any, *, auto_setup: bool) -> None:
         entered.add(conf.instance_id)
         if len(entered) == 2:
             both.set()
-        await both.wait()
+        await asyncio.wait_for(both.wait(), 3)
 
     with patch.object(mass, "_load_provider_locked", side_effect=load):
         await asyncio.wait_for(
@@ -339,7 +339,7 @@ async def test_cancelled_load_releases_its_instance_lock() -> None:
             raise AssertionError("Cancellation must propagate")
     with patch.object(mass, "_load_provider_locked", new_callable=AsyncMock) as load:
         await asyncio.wait_for(mass._load_provider(config), timeout=2)
-    load.assert_awaited_once_with(config)
+    load.assert_awaited_once_with(config, auto_setup=False)
 
 
 async def test_http_stop_waits_for_start_before_cleaning_runner() -> None:
@@ -357,7 +357,7 @@ async def test_http_stop_waits_for_start_before_cleaning_runner() -> None:
 
     with patch.object(server, "_start_http_server", side_effect=start):
         startup = asyncio.create_task(server.start())
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), 3)
         stop = asyncio.create_task(server.stop())
         await asyncio.sleep(0)
         runner.cleanup.assert_not_awaited()
@@ -400,7 +400,7 @@ async def test_registration_is_cancelled_before_listener_teardown() -> None:
             cancelled.set()
 
     task = asyncio.create_task(register())
-    await entered.wait()
+    await asyncio.wait_for(entered.wait(), 3)
     provider._plextv_register_task = task
     instance = MagicMock()
 
@@ -453,4 +453,4 @@ async def test_failed_load_releases_its_instance_lock() -> None:
             raise AssertionError("Load failure must propagate")
     with patch.object(mass, "_load_provider_locked", new_callable=AsyncMock) as load:
         await asyncio.wait_for(mass._load_provider(config), timeout=2)
-    load.assert_awaited_once_with(config)
+    load.assert_awaited_once_with(config, auto_setup=False)

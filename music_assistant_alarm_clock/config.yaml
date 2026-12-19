@@ -1,8 +1,8 @@
 name: "Music Assistant"
-version: "2.10.14-alarmclock.19"
+version: "2.11.1-alarmclock.1"
 slug: music_assistant_alarm_clock
 boot: manual
-description: Music Assistant 2.10.12 with the tested HA Alarm Clock companion and Plex Connect backport.
+description: "Music Assistant 2.11.1 with the HA Alarm Clock companion and Plex Connect."
 url: https://github.com/DaFern/HA-Alarm-Clock
 arch:
   - amd64

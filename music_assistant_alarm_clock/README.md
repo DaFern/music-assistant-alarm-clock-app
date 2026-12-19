@@ -1,4 +1,19 @@
-# Music Assistant — 2.10.14-alarmclock.19
+# Music Assistant — 2.11.1-alarmclock.1
+
+Updates the server to 2.11.1 and the frontend to 2.17.405.post1. Keeps the
+alarm companion, guarded snooze, Alexa recovery, chapter navigation, playback
+profiles and Plex Connect changes. A rate-limited playback start now retains
+the newly loaded queue for retry.
+
+The release Dockerfile uses the official multi-architecture server image.
+`release211/server.patch` combines the fork at `6c865662f` and the app changes
+against upstream `a94178f4a`. The build checks the upstream wheel, verifies
+all 43 file entries before installation and checks the installed bytes.
+`tests/integration/server-211-tests.patch` applies to the fork checkout for
+offline tests only. Updating the app restarts Music Assistant and interrupts
+playback.
+
+## 2.10.14-alarmclock.19
 
 Adds `guarded_snooze` for HA Alarm Clock [issue #8](https://github.com/DaFern/HA-Alarm-Clock/issues/8).
 Pair with HA Alarm Clock `8b1bfa0`. After an uncertain stop the companion can

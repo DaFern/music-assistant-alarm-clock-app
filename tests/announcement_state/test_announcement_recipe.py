@@ -56,10 +56,9 @@ class RecipeTests(unittest.TestCase):
             (RECIPE / "announcement-state.patch").read_bytes()
         ).hexdigest())
         docker = (APP / "Dockerfile").read_text()
-        self.assertIn("RUN python -B /tmp/install_announcement_state.py", docker)
-        self.assertLess(docker.index("RUN python -B /tmp/install_playback_profile.py"),
-                        docker.index("RUN python -B /tmp/install_announcement_state.py"))
-        self.assertIn('version: "2.10.14-alarmclock.19"', (APP / "config.yaml").read_text())
+        self.assertIn("COPY release211/server.patch release211/manifest.json", docker)
+        self.assertIn("/opt/alarmclock/install.py", docker)
+        self.assertIn('version: "2.11.1-alarmclock.1"', (APP / "config.yaml").read_text())
         profile = json.loads((APP / "playback_profile.json").read_text())
         for name, record in profile["files"].items():
             self.assertEqual(manifest["preserve"][name], record["after"])

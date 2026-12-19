@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PreservedDot4Tests(unittest.TestCase):
-    def test_pinned_dot4_alarm_and_recovery_methods_unchanged(self):
+    def test_pinned_alarm_and_recovery_methods_after_rebase(self):
         manifest = json.loads((
             ROOT / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
         # Layer .10 and the four .19 AST hashes from HA Alarm Clock 8b1bfa0
@@ -30,6 +30,10 @@ class PreservedDot4Tests(unittest.TestCase):
             "alarm_control": "e7e8f4683b1b409d77fb7df1a0a23d943b1137ddabcad9ae9749549777d28707",
             "_alarm_release": "47c1ba782ab4eddaaa2f73a4b9926d74efa38aa45d62d08199cdf10a5e3304f8",
         })
+        release = json.loads((ROOT / "music_assistant_alarm_clock/release211/manifest.json").read_text())
+        for name in ("recover_alexa_flow", "briefing_test_start", "alarm_capabilities",
+                     "alarm_start", "alarm_volume"):
+            expected_methods[name] = release["queue_methods"][name]
         for name, expected in expected_methods.items():
             with self.subTest(method=name):
                 method = inspect.unwrap(getattr(PlayerQueuesController, name))
@@ -39,18 +43,14 @@ class PreservedDot4Tests(unittest.TestCase):
                     node, include_attributes=False).encode()).hexdigest()
                 self.assertEqual(actual, expected)
 
-    def test_pause_keeps_pinned_body_and_adds_only_playback_lock(self):
-        manifest = json.loads((
-            ROOT / "music_assistant_alarm_clock/chapter_navigation/manifest.json").read_text())
+    def test_pause_serializes_with_chapter_mutations(self):
         source = inspect.getsource(inspect.unwrap(PlayerQueuesController.pause))
         node = ast.parse("class Installed:\n" + source).body[0].body[0]
-        actual = hashlib.sha256(ast.dump(
-            ast.Module(body=node.body, type_ignores=[]), include_attributes=False).encode()).hexdigest()
-        self.assertEqual(actual, manifest["preserved_pause_body"])
-        self.assertEqual(len(node.decorator_list), 2)
-        self.assertEqual(ast.dump(node.decorator_list[-1], include_attributes=False),
-                         ast.dump(ast.Name(id="handle_play_action", ctx=ast.Load()),
-                                  include_attributes=False))
+        lock, = [stmt for stmt in node.body if isinstance(stmt, ast.AsyncWith)]
+        self.assertEqual(ast.unparse(lock.items[0].context_expr),
+                         "self.mass.players.get_group_and_player_lock(queue_id)")
+        body = ast.unparse(lock)
+        self.assertLess(body.index("chapters.note_action(queue_id)"), body.index("_handle_cmd_pause"))
 
     def fixture(self):
         clock = [0.0]

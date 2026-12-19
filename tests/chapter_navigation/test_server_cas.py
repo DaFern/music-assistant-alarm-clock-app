@@ -2,7 +2,6 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from copy import deepcopy
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS, MethodType
@@ -63,7 +62,7 @@ class Harness:
                             elapsed_time=14210, elapsed_time_last_updated=time.time())
         self.data = PlayerQueueData(queue=queue, userid="charlotte", session_id="session-1")
         self._queue_data = {"queue": self.data}
-        self.player = NS(extra_data={}, state=NS(
+        self.player = NS(offline_by_power_control=False, extra_data={}, state=NS(
             active_source="queue", playback_state=PlaybackState.PLAYING))
         self.lock = ReentrantLock()
         self.mass = NS(players=NS(
@@ -71,6 +70,10 @@ class Harness:
             get_player=lambda *args: self.player),
             music=NS(get_item_by_uri=AsyncMock(return_value=self.book)))
         self._check_player_permission = Mock()
+        self._drop_pending_step = Mock()
+        self._show_play_action = MethodType(PlayerQueuesController._show_play_action, self)
+        self._require_active_queue = lambda queue_id: self._queue_data[queue_id].queue
+        self._get_file_seek_protocol = Mock(return_value=None)
         self.get_active_queue = lambda player_id: self.data.queue if self.player.state.active_source == "queue" else None
         self.get = lambda queue_id: self._queue_data.get(queue_id).queue if queue_id in self._queue_data else None
         self.signal_update = Mock()
@@ -312,7 +315,7 @@ class ServerCASTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retention_prunes_but_request_age_still_blocks_replay(self):
         host = Harness()
-        prepared = await host.prepare()
+        await host.prepare()
         host.clock += 601
         host.wall += 601
         host._chapters._prune()
@@ -338,8 +341,7 @@ class ServerCASTests(unittest.IsolatedAsyncioTestCase):
     async def test_normal_seek_still_has_original_fallback(self):
         host = Harness()
         await host.seek("queue", 100)
-        host._play_index.assert_awaited_once_with("queue", 0, 100, fade_in=False,
-                                                allow_skip_on_error=True)
+        host._play_index.assert_awaited_once_with("queue", 0, 100, fade_in=False)
 
     async def test_ordinary_seek_invalidates_previous_chapter_request(self):
         host = Harness()
@@ -348,6 +350,37 @@ class ServerCASTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(NavigationError):
             await host.commit(prepared)
         self.assertEqual(host._play_index.await_count, 1)
+
+    async def test_pause_blocks_commit_and_invalidates_ticket_before_player_feedback(self):
+        host = Harness()
+        prepared = await host.prepare()
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def pause_player(queue_id):
+            entered.set()
+            await release.wait()
+
+        host._resolve_queue_id = lambda queue_id: queue_id
+        host.mass.cancel_timer = Mock()
+        host.mass.streams = Mock()
+        host.mass.players._cancel_member_power_ons = Mock()
+        host.mass.players._handle_cmd_pause = pause_player
+        host._set_transitioning = host._start_pause_watch = Mock()
+        host._capture_alarm_external_command = host._confirm_alarm_external_command = Mock()
+        host._end_stream_slot_reservations = Mock()
+        host._item_position = Mock(return_value=14210)
+        pause = asyncio.create_task(PlayerQueuesController.pause(host, "queue"))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            pending = asyncio.create_task(host.commit(prepared))
+            await asyncio.sleep(0)
+            self.assertFalse(pending.done())
+        finally:
+            release.set()
+            await pause
+        with self.assertRaises(NavigationError):
+            await pending
+        host._play_index.assert_not_awaited()
 
     async def test_observed_pause_then_play_same_stream_invalidates_ABA(self):
         host = Harness()
@@ -386,6 +419,11 @@ class ServerCASTests(unittest.IsolatedAsyncioTestCase):
             audio_processing=NS(start_session=Mock()))
         host.data.queue.current_item.extra_attributes["playback_speed"] = 1.0
         host._set_transitioning = Mock()
+        host._own_play_action = MethodType(PlayerQueuesController._own_play_action, host)
+        host._reset_load_state = Mock()
+        host._open_session = Mock(return_value="new-session")
+        host._load_start_item = MethodType(PlayerQueuesController._load_start_item, host)
+        host.logger = Mock()
         host.get_item = lambda queue_id, index: host.data.queue.current_item
         host._load_item = AsyncMock(side_effect=MediaNotFoundError("missing"))
         host._get_next_index = Mock(return_value=1)

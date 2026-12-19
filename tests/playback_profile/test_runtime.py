@@ -20,7 +20,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             set_current_user, set_impersonated_user,
         )
         from music_assistant_models.auth import User
-        from music_assistant_models.enums import PlaybackState, QueueOption
+        from music_assistant_models.enums import PlaybackState, PlayerType, QueueOption
+        from music_assistant.controllers.player_queues.media_resolver import ResolvedItem
         from music_assistant_models.player_queue import PlayerQueue
         from music_assistant_models.queue_item import QueueItem
 
@@ -35,7 +36,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         ctrl.logger = Mock()
         ctrl.mass.providers = []
         ctrl.mass.players.get_player = Mock(
-            return_value=Mock(extra_data={}, offline_by_power_control=False)
+            return_value=Mock(extra_data={}, offline_by_power_control=False, type=PlayerType.PLAYER)
         )
         ctrl.mass.players.get_group_and_player_lock = Mock(return_value=asyncio.Lock())
         ctrl.mass.webserver.auth.get_user = AsyncMock(
@@ -53,7 +54,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         ctrl._smart_shuffle.is_enabled.return_value = False
         ctrl._media_resolver = Mock()
         ctrl._media_resolver._resolve_media_items = AsyncMock(
-            side_effect=lambda item, *_args, **_kwargs: [item]
+            side_effect=lambda item, *_args, **_kwargs: [ResolvedItem(item)]
         )
         current = QueueItem.from_media_item("q1", self.track("playing"))
         queue = PlayerQueue(
@@ -109,6 +110,27 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             await self.ctrl.play_media("q1", self.track("restricted"), QueueOption.ADD)
         self.assertEqual(self.data.to_cache(), before)
         self.ctrl.mass.music.mark_item_played.assert_not_called()
+
+    async def test_private_audiobook_pin_is_rejected_before_shared_library_hydration(self):
+        from music_assistant_models.enums import QueueOption
+        from music_assistant_models.errors import InsufficientPermissions
+        from music_assistant_models.media_items import Audiobook, ProviderMapping
+
+        self.owner.provider_filter = ["shared"]
+        book = Audiobook(
+            item_id="1", provider="library", name="Book", duration=600,
+            provider_mappings={
+                ProviderMapping(item_id="42", provider_domain="abs", provider_instance=account)
+                for account in ("shared", "private")
+            },
+        )
+        self.ctrl._resolve_play_media_entry = AsyncMock(return_value=book)
+        self.ctrl._played_copy = AsyncMock(return_value=("private", "42"))
+        before = self.data.to_cache()
+        with self.assertRaisesRegex(InsufficientPermissions, "audiobook copy"):
+            await self.ctrl.play_media("q1", book, QueueOption.ADD)
+        self.ctrl._media_resolver._resolve_media_items.assert_not_awaited()
+        self.assertEqual(self.data.to_cache(), before)
 
     async def test_failed_replace_preserves_existing_queue_and_profile(self):
         from music_assistant_models.enums import QueueOption

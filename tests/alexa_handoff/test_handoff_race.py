@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from music_assistant.constants import ATTR_ANNOUNCEMENT_IN_PROGRESS
 from music_assistant_models.enums import PlaybackState
-from music_assistant_models.errors import InsufficientPermissions, PlayerCommandFailed
+from music_assistant_models.errors import InsufficientPermissions, PlayerCommandFailed, ResourceBusyError
 
 from handoff_harness import Handoff
 
@@ -42,7 +42,7 @@ class HandoffRaceTests(unittest.IsolatedAsyncioTestCase):
             older = asyncio.create_task(h.announcement())
             await asyncio.wait_for(h.old_stop_started.wait(), 2)
             try:
-                with self.assertRaises(PlayerCommandFailed):
+                with self.assertRaises(ResourceBusyError):
                     await h.queue_dispatch.request_playlist("speaker")
                 self.assertNotIn("playlist body entered", h.trace)
                 self.assertEqual(h.data.play_action_refcount, 0)
@@ -59,7 +59,7 @@ class HandoffRaceTests(unittest.IsolatedAsyncioTestCase):
             older = asyncio.create_task(h.announcement())
             await asyncio.wait_for(h.old_stop_started.wait(), 2)
             newer = asyncio.create_task(h.queue_dispatch.request_playlist("speaker"))
-            await h.lock.second_wait.wait()
+            await asyncio.wait_for(h.lock.second_wait.wait(), 3)
             newer.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await newer
@@ -77,7 +77,7 @@ class HandoffRaceTests(unittest.IsolatedAsyncioTestCase):
             older = asyncio.create_task(h.announcement())
             await asyncio.wait_for(h.old_stop_started.wait(), 2)
             newer = asyncio.create_task(h.queue_dispatch.request_playlist("speaker"))
-            await h.lock.second_wait.wait()
+            await asyncio.wait_for(h.lock.second_wait.wait(), 3)
             older.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await older
@@ -102,7 +102,7 @@ class HandoffRaceTests(unittest.IsolatedAsyncioTestCase):
         h = Handoff()
         denied = Mock(username="other-user", player_filter=["another-speaker"])
         with h.io(), patch(
-            "music_assistant.controllers.players.helpers.get_current_user", return_value=denied
+            "music_assistant.controllers.players.base.get_current_user", return_value=denied
         ):
             with self.assertRaises(InsufficientPermissions):
                 await h.host.play_media("speaker", h.music)

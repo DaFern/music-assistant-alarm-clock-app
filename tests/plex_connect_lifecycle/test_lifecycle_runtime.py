@@ -18,9 +18,9 @@ def run_case(function):
 
 def load_tests(_loader, _standard_tests, _pattern):
     manifest = json.loads(
-        (ROOT / "music_assistant_alarm_clock/plex_connect_lifecycle.json").read_text()
+        (ROOT / "music_assistant_alarm_clock/release211/manifest.json").read_text()
     )
-    if hashlib.sha256(CASES.read_bytes()).hexdigest() != manifest["test_sha256"]:
+    if hashlib.sha256(CASES.read_bytes()).hexdigest() != manifest["plex_cases_sha256"]:
         raise AssertionError("Native lifecycle regressions differ from reviewed source")
     cases = runpy.run_path(str(CASES))
     return unittest.TestSuite(

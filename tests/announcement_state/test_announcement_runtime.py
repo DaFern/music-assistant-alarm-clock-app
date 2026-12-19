@@ -11,7 +11,7 @@ from music_assistant.constants import ATTR_ANNOUNCEMENT_IN_PROGRESS
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController
 from music_assistant.controllers.player_queues.state import PlayerQueueData
 from music_assistant.controllers.players.announcements import AnnouncementsMixin
-from music_assistant.models.player import Player
+from music_assistant.models.player_protocol import PlayerProtocol
 from music_assistant.providers.alexa import AlexaPlayer
 from music_assistant.providers.alexa.echo_state import EchoPlaybackState, stream_key
 from music_assistant_models.constants import PLAYER_CONTROL_NONE
@@ -19,6 +19,25 @@ from music_assistant_models.enums import MediaType, PlaybackState, PlayerType
 from music_assistant_models.player import PlayerMedia
 from music_assistant_models.player_queue import PlayerQueue
 from music_assistant_models.queue_item import QueueItem
+
+
+class EchoFixture(AlexaPlayer):
+    """Expose a single attached output as the speaker in this offline harness."""
+
+    flow_mode = True
+    player_id = "speaker"
+    name = "Speaker"
+    state = property(lambda self: self._state)
+    extra_data = property(lambda self: self._extra_data)
+    type = property(lambda self: self.state.type)
+    synced_to = active_group = None
+    power_control = volume_control = PLAYER_CONTROL_NONE
+    powered = volume_muted = False
+    group_members = ()
+    active_source = "speaker"
+
+    def resolve_output_protocol(self):
+        return self
 
 
 class Harness(AnnouncementsMixin):
@@ -49,15 +68,21 @@ class Harness(AnnouncementsMixin):
             config=NS(get_value=Mock(return_value="en-US")),
             get_intent_utterance=AsyncMock(return_value="stop"),
         )
-        self.player = player = AlexaPlayer.__new__(AlexaPlayer)
+        self.player = player = EchoFixture.__new__(EchoFixture)
         player._provider = provider
         player.mass = self.mass
         player.logger = self.logger
-        player._player_id = "speaker"
+        player._player = player
+        player._protocol_id = "speaker"
+        player._playback_generation = 0
+        player._missing_flow = None
+        player._read_volume = AsyncMock()
+        player.attached_protocols = {"speaker": player}
         player.device = NS()
+        player._skill_request_lock = asyncio.Lock()
         player._extra_data = {}
         player._echo_reports = EchoPlaybackState()
-        player._last_stream_url = "https://example.test/flow/old/track/speaker/track.mp3"
+        player._last_stream_url = "https://example.test/flow/old/speaker/track/speaker.mp3"
         player._last_meta_checksum = "previous-metadata"
         player._attr_playback_state = initial
         player._attr_current_media = None
@@ -87,6 +112,9 @@ class Harness(AnnouncementsMixin):
         )
         self.queues = ctrl = PlayerQueuesController.__new__(PlayerQueuesController)
         ctrl.mass = self.mass
+        self.mass.player_queues = ctrl
+        ctrl.release_after_announcement = Mock()
+        self.mass.players = NS(get_player=Mock(return_value=player), get_playback_protocol=Mock(return_value=player))
         ctrl._queue_data = {"speaker": self.queue_data}
         ctrl._chapters = NS(observe=Mock())
         ctrl.get = lambda queue_id: queue if queue_id == "speaker" else None
@@ -132,7 +160,7 @@ class Harness(AnnouncementsMixin):
     async def run(self):
         with (
             patch("music_assistant.providers.alexa.AlexaAPI", return_value=self.api),
-            patch("music_assistant.providers.alexa.api_request", new_callable=AsyncMock) as request,
+            patch("music_assistant.providers.alexa.api_request", new_callable=AsyncMock, return_value="{}") as request,
             patch("music_assistant.controllers.players.announcements.asyncio.sleep", new_callable=AsyncMock),
         ):
             await self._run_announcement(
@@ -278,7 +306,8 @@ class AnnouncementStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_group_fanout_does_not_receive_a_phantom_fallback_completion(self):
         host = Harness()
         host.player._state.type = PlayerType.GROUP
-        host._members_announce_in_step = Mock(return_value=True)
+        host._members_announcing_in_step = Mock(return_value=[host.player])
+        host._announce_through_members = AsyncMock(return_value=True)
         host.iter_group_members = Mock(return_value=[])
         host.player.on_announcement_finished = Mock()
         await host.run()
@@ -309,14 +338,14 @@ class AnnouncementStateTests(unittest.IsolatedAsyncioTestCase):
         host._wait_for_playback_state.side_effect = wait
         await host.run()
         report = {
-            "current": True, "playerId": "speaker", "streamKey": stream_key(flow),
+            "current": True, "playerId": "speaker", "streamKey": stream_key(flow, protocol_id="speaker", queue_id="speaker"),
             "offsetMs": 1000, "ageSeconds": 0, "observedAt": time.time(),
             "reportId": "a" * 64, "activity": "PLAYING",
         }
         self.assertIsNotNone(report["streamKey"])
         self.assertNotEqual(capture["generation"], host.player._echo_reports.generation)
         self.assertIsNone(host.player._echo_reports.select(
-            report, player_id="speaker", expected_url=flow, current_url=flow,
+            report, player_id="speaker", protocol_id="speaker", expected_url=flow, current_url=flow,
             generation=capture["generation"], requested_at=time.time() + 1,
             current_state=PlaybackState.PLAYING,
         ))
@@ -332,7 +361,7 @@ class AnnouncementStateTests(unittest.IsolatedAsyncioTestCase):
         host.player.update_state.assert_not_called()
         clip = PlayerMedia(uri="clip", media_type=MediaType.ANNOUNCEMENT)
         host.player._attr_current_media = clip
-        Player.on_announcement_finished(host.player, clip)
+        PlayerProtocol.on_announcement_finished(host.player, clip)
         self.assertIs(host.player.current_media, clip)
         self.assertEqual(host.player.playback_state, PlaybackState.PLAYING)
 

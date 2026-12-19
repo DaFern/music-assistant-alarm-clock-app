@@ -1,0 +1,94 @@
+"""Exercise the installed 2.11 overlay, with no device or provider I/O."""
+
+from types import SimpleNamespace as NS
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, Mock
+
+from music_assistant_models.enums import MediaType, PlaybackState
+from music_assistant_models.errors import LoginFailed, ResourceTemporarilyUnavailable
+
+from music_assistant.controllers.streams.source_selection import SourceSelection
+from music_assistant.providers.alexa import AlexaPlayer
+from music_assistant.providers.alexa.echo_state import EchoPlaybackState, stream_key
+from music_assistant.providers.alexa.flow_state import reconcile_missing_flow
+
+
+class RuntimeTests(IsolatedAsyncioTestCase):
+    def test_flow_identity_includes_both_queue_and_protocol(self):
+        url = "http://speaker/flow/session/queue/item/echo.mp3"
+        identity = stream_key(url, protocol_id="echo", queue_id="queue")
+        self.assertIsNotNone(identity)
+        self.assertIsNone(stream_key(url, protocol_id="other", queue_id="queue"))
+        self.assertIsNone(stream_key(url, protocol_id="echo", queue_id="other"))
+        reports = EchoPlaybackState()
+        report = dict(
+            current=True, playerId="queue", streamKey=identity, offsetMs=5000,
+            ageSeconds=1, observedAt=42, reportId="a" * 64, activity="STOPPED",
+        )
+        args = dict(
+            player_id="queue", protocol_id="echo", expected_url=url, current_url=url,
+            generation=reports.generation, requested_at=100, current_state=PlaybackState.PLAYING,
+        )
+        self.assertIsNone(reports.select({**report, "playerId": "other"}, **args))
+        self.assertEqual(reports.select(report, **args)[:2], (PlaybackState.PAUSED, 5))
+        self.assertIsNone(reports.select(report, **args))
+
+    def test_announcement_completion_must_own_the_exact_media(self):
+        clip = NS(media_type=MediaType.ANNOUNCEMENT)
+        echo = NS(
+            _attr_current_media=clip, _playback_generation=0,
+            _echo_reports=EchoPlaybackState(), update_state=Mock(),
+        )
+        AlexaPlayer.on_announcement_finished(echo, NS(media_type=MediaType.ANNOUNCEMENT))
+        echo.update_state.assert_not_called()
+        AlexaPlayer.on_announcement_finished(echo, clip)
+        self.assertIsNone(echo._attr_current_media)
+        self.assertEqual(echo._attr_playback_state, PlaybackState.IDLE)
+        echo.update_state.assert_called_once()
+
+    def test_open_response_protects_flow_then_expired_lease_withdraws_only_its_session(self):
+        url = "http://speaker/flow/session/queue/item/echo.mp3"
+        state = NS(playback_state=PlaybackState.PLAYING, active_source="queue",
+                   active_group=None, synced_to=None, group_members=[])
+        owner = NS(state=state, player_id="queue", extra_data={})
+        data = NS(
+            queue=NS(active=True, ended=False, state=PlaybackState.PLAYING),
+            session_id="session", transitioning=False, play_action_refcount=0,
+            profile_committing=False, flow_audio_written_session=None, flow_mode_stream_log=[],
+        )
+        queues = Mock()
+        queues.queue_data_or_none.return_value = data
+        queues.mass.players.get_player.return_value = owner
+        opened = {"queue": [("session", object())]}
+        streams = NS(_queue_stream_requests=NS(_open_streams=opened))
+        echo = NS(
+            player=owner, protocol_id="echo", mass=NS(player_queues=queues, streams=streams),
+            _echo_reports=EchoPlaybackState(), _last_stream_url=url,
+            _attr_current_media=NS(media_type=MediaType.TRACK, source_id="queue"),
+            _attr_playback_state=PlaybackState.PLAYING, corrected_elapsed_time=0,
+            update_state=Mock(), logger=Mock(),
+        )
+        owner.resolve_output_protocol = lambda: echo
+        self.assertFalse(reconcile_missing_flow(echo, 0, url))
+        self.assertIsNone(echo._missing_flow)
+        opened.clear()
+        self.assertFalse(reconcile_missing_flow(echo, 0, url))
+        echo._missing_flow.deadline = 0
+        self.assertTrue(reconcile_missing_flow(echo, 0, url))
+        queues._end_session.assert_called_once_with(data, "session")
+        self.assertEqual(data.flow_state_unconfirmed, "session")
+        self.assertEqual(echo._attr_playback_state, PlaybackState.IDLE)
+
+    async def test_reauthorization_is_temporary_and_an_eligible_alternative_can_play(self):
+        selection = SourceSelection(Mock(), Mock())
+        error = LoginFailed("Reauthorize this profile")
+        first = NS(get_stream_details=AsyncMock(side_effect=error))
+        second = NS(get_stream_details=AsyncMock(return_value="stream"))
+        mapping = NS(item_id="1")
+        track = NS(media_type=MediaType.TRACK)
+        with self.assertRaises(ResourceTemporarilyUnavailable) as caught:
+            await selection.request_streamdetails([(mapping, first)], track)
+        self.assertIs(caught.exception.__cause__, error)
+        result = await selection.request_streamdetails([(mapping, first), (mapping, second)], track)
+        self.assertEqual(result, "stream")
+        selection.mass.music.mark_provider_mapping_unavailable.assert_not_called()

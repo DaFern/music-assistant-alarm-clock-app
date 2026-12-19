@@ -131,16 +131,15 @@ class InstallerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     FETCHER["extract"](raw.getvalue(), Path(directory))
 
-    def test_all_previous_runtime_docker_steps_remain_byte_identical(self):
+    def test_release_uses_pinned_runtime_and_mandatory_frontend_checks(self):
         docker = (APP / "Dockerfile").read_text()
-        start = docker.index("FROM ghcr.io/dafern/music-assistant-alarm-clock-server@")
-        end = docker.index("COPY install_playback_profile.py")
-        self.assertEqual(
-            sha(docker[start:end].encode()),
-            "4412c483695c9f0597db0073f793bd71a7a7f046bcade51fbc7c456c7331e9fd",
-        )
+        self.assertIn("FROM ghcr.io/music-assistant/server@sha256:bc5fc89e943cd4821ee8af1c810a426c95121d9021cc4d8c7fd1105463bf84cc", docker)
         self.assertIn("setuptools==84.2.1 uv==0.13.9", docker)
-        self.assertIn("PLAYBACK_FRONTEND_TESTS", docker)
+        self.assertLess(docker.index("pnpm exec vitest run"), docker.index("pnpm build"))
+        self.assertLess(docker.index("pnpm build"), docker.index("prepare.py proof /wheel"))
+        release = APP / "release211"
+        frontend = json.loads((release / "frontend.json").read_text())
+        self.assertEqual(sha((release / "frontend.patch").read_bytes()), frontend["patch_sha256"])
 
     def test_diagnostics_are_guarded_and_based_on_the_unchanged_dot13_sources(self):
         base, diagnostic, candidate = DIAGNOSTICS["load_recipe"]()
@@ -161,7 +160,7 @@ class InstallerTests(unittest.TestCase):
         })
         for name in diagnostic["files"]:
             self.assertEqual(candidate["files"][name], diagnostic["files"][name])
-        self.assertEqual((APP / "Dockerfile").read_text().count("/recipe/build_readiness.py"), 2)
+        self.assertIn("release211/frontend.patch", (APP / "Dockerfile").read_text())
         self.assertIn('str(ROOT / "prepare_diagnostics.py")', (
             APP / "playback_profile_frontend/build.py"
         ).read_text())

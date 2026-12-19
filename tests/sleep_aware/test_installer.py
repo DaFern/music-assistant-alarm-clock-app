@@ -78,16 +78,8 @@ class InstallerTests(unittest.TestCase):
         if spec is None or spec.origin is None:
             self.fail("MA package missing from the native image")
         package = Path(spec.origin).parent
-        profile = json.loads((APP / "playback_profile.json").read_text())["files"][
-            "controllers/player_queues/controller.py"
-        ]
-        self.assertEqual(profile["before"], INSTALLER["AFTER"])
-        stream = runpy.run_path(str(APP / "stream_state/provenance.py"))
-        expected = stream["expected_digest"](
-            "controllers/player_queues/controller.py", profile["after"]
-        )
-        snooze = runpy.run_path(str(APP / "install_guarded_snooze.py"))
-        expected = snooze["expected_digest"]("controllers/player_queues/controller.py", expected)
+        files = json.loads((APP / "release211/manifest.json").read_text())["files"]
+        expected = files["music_assistant/controllers/player_queues/controller.py"]["after"]
         self.assertEqual(hashlib.sha256((
             package / "controllers/player_queues/controller.py").read_bytes()).hexdigest(),
             expected)

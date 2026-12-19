@@ -9,10 +9,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from alexapy import AlexaAPI
 from music_assistant.constants import ATTR_ANNOUNCEMENT_IN_PROGRESS
+from music_assistant.controllers.player_queues.controller import PlayerQueuesController
 from music_assistant.controllers.player_queues.helpers import handle_play_action
 from music_assistant.controllers.player_queues.state import PlayerQueueData
 from music_assistant.controllers.players import announcements as announcements_module
-from music_assistant.controllers.players import controller as controller_module
+from music_assistant.controllers.players import locks as controller_module
 from music_assistant.controllers.players.controller import PlayerController
 from music_assistant.providers.alexa import AlexaPlayer
 from music_assistant.providers.alexa.echo_state import EchoPlaybackState
@@ -75,21 +76,22 @@ def basic_controller(domain="alexa"):
     controller = PlayerController.__new__(PlayerController)
     controller._players = {
         "speaker": NS(
-            provider=NS(domain=domain),
+            player_id="speaker", name="Speaker", synced_to=None, active_group=None, provider=NS(domain=domain),
             state=NS(active_group=None, synced_to=None),
         ),
     }
     controller._player_command_locks = {}
+    controller._lock_holders = {}
     controller._task_held_locks = weakref.WeakKeyDictionary()
     controller.logger = Mock()
-    controller.get_player = lambda player_id, *_args: controller._players.get(player_id)
+    controller.get_player = lambda player_id, *_args, **_kwargs: controller._players.get(player_id)
     return controller
 
 
 @contextmanager
 def controlled_acquisition():
     proxy = NS(
-        Lock=BudgetLock, current_task=asyncio.current_task, timeout=BudgetTimeout,
+        Lock=BudgetLock, current_task=asyncio.current_task, timeout=BudgetTimeout, format_call_graph=asyncio.format_call_graph,
     )
     with patch.object(controller_module, "asyncio", proxy):
         yield
@@ -105,6 +107,8 @@ class QueueDispatch:
         self.signal_update = Mock()
         self.on_player_update = Mock()
         self._chapters = NS(note_action=Mock())
+
+    _show_play_action = PlayerQueuesController._show_play_action
 
     @handle_play_action
     async def request_playlist(self, queue_id):
@@ -174,6 +178,33 @@ class Handoff:
             ),
         )
         player.provider = provider
+        player.name = player.display_name
+        player.player = player
+        player.type = PlayerType.PLAYER
+        player.synced_to = player.active_group = None
+        player.protocol_id = player._skill_player_id = "speaker"
+        player._playback_generation = 0
+        player._skill_request_lock = asyncio.Lock()
+        player._track_timing = MethodType(AlexaPlayer._track_timing, player)
+        player._skill_keeps_screen_open = False
+        player._send_to_open_screen = AsyncMock(return_value=False)
+        player._hold_position = Mock()
+        player.offline_by_power_control = False
+        player.own_protocol = None
+        player.underlying_protocol_id = None
+        player.announcement_features = set()
+        player.volume_level = None
+        host._power_on_switched_off_player = AsyncMock(return_value=player)
+        host._announces_in_place = Mock(return_value=False)
+        player.power_control = player.volume_control = PLAYER_CONTROL_NONE
+        player.powered = True
+        player.group_members = []
+        player.active_source = "speaker"
+        player.playback_state = player.state.playback_state
+        player.volume_muted = False
+        host._resolve_ready_announce_player = AsyncMock(return_value=None)
+        player.attached_protocols = {"speaker": player}
+        player.resolve_output_protocol = lambda: player
         player.mass = mass
         player.stop = MethodType(AlexaPlayer.stop, player)
         player.pause = MethodType(AlexaPlayer.pause, player)
@@ -195,7 +226,8 @@ class Handoff:
             resolve_stream_url=AsyncMock(side_effect=resolve),
             get_announcement_url=Mock(return_value="https://example.test/announcement/speaker.mp3"),
         )
-        mass.create_task = asyncio.create_task
+        mass.create_task = lambda coro, task_name=None, **kwargs: asyncio.create_task(coro, name=task_name)
+        mass.config = NS(get_player_value=Mock(return_value=False))
         self.queue_dispatch = QueueDispatch(self)
 
         async def stop_queue(_queue_id):
@@ -203,6 +235,8 @@ class Handoff:
 
         self.queue_dispatch._handle_stop = AsyncMock(side_effect=stop_queue)
         mass.player_queues = self.queue_dispatch
+        self.queue_dispatch.release_after_announcement = Mock()
+        self.queue_dispatch.hold_for_announcement = Mock(return_value=False)
         host.get_active_queue = Mock(return_value=queue)
         host._get_control_target = Mock(return_value=None)
         host._get_player_with_redirect = Mock(return_value=player)
@@ -214,10 +248,10 @@ class Handoff:
         host.cmd_set_members = AsyncMock()
         host.cmd_play = AsyncMock()
 
-    def publish(self):
+    def publish(self, **_kwargs):
         p = self.player
         p.current_media = p.state.current_media = p._attr_current_media
-        p.state.playback_state = self.queue.state = p._attr_playback_state
+        p.playback_state = p.state.playback_state = self.queue.state = p._attr_playback_state
         title = p.current_media.title if p.current_media else "none"
         self.trace.append(f"publish {p.state.playback_state.value}: {title}")
 
@@ -227,13 +261,13 @@ class Handoff:
             self.trace.append("older stop awaiting simulated Amazon 429 retries")
             api = AlexaAPI.__new__(AlexaAPI)
             api._login = NS(
-                _oauth_lock=asyncio.Lock(), expires_in=None, stats={"api_calls": 0},
+                _refresh_session_if_expired=AsyncMock(), _oauth_lock=asyncio.Lock(), expires_in=None, stats={"api_calls": 0},
                 status={"login_successful": True}, email="offline@example.test",
                 close_requested=False, _headers={}, _ssl=False,
             )
             api._url = "https://example.test"
 
-            async def post(_url, **_kwargs):
+            async def post(*_args, **_kwargs):
                 self.http_attempts += 1
                 status = 429 if self.http_attempts <= 6 else 200
                 return NS(
@@ -249,9 +283,12 @@ class Handoff:
                 self.old_stop_started.set()
                 await self.release_old_stop.wait()
 
-            # Use alexapy 1.30's real 429 processor and retry decorator. Only its
+            # Use alexapy 1.40.1's real 429 processor and retry decorator. Only its
             # HTTP response and wait boundary are fake; no account or network exists.
-            with patch("backoff._async.asyncio.sleep", side_effect=retry_sleep):
+            with (
+                patch("alexapy.alexaapi.send_request", side_effect=post),
+                patch("backoff._async.asyncio.sleep", side_effect=retry_sleep),
+            ):
                 await api._request("post", "/command", {"command": "stop"})
             self.late_stop_hit_new_music = self.player._attr_current_media is self.music
             self.trace.append("older stop accepted")
@@ -276,7 +313,7 @@ class Handoff:
         with (
             controlled_acquisition(),
             patch.object(announcements_module, "asyncio", NS(sleep=AsyncMock())),
-            patch("music_assistant.providers.alexa.api_request", new_callable=AsyncMock),
+            patch("music_assistant.providers.alexa.api_request", new_callable=AsyncMock, return_value="{}"),
         ):
             yield
 

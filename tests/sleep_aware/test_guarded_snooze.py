@@ -54,8 +54,11 @@ class GuardedSnoozeTests(unittest.TestCase):
         self.assertEqual(recipe["alarm_commit"], inputs.REV)
         self.assertIn(inputs.REV, (APP.parent / ".github/workflows/alexa-offset-recovery.yml").read_text())
         docker = (APP / "Dockerfile").read_text()
-        self.assertLess(docker.index("RUN python -B /tmp/install_alexa_handoff.py"),
-                        docker.index("RUN python -B /tmp/install_guarded_snooze.py"))
+        self.assertLess(docker.index("prepare.py server /overlay"),
+                        docker.index("RUN /app/venv/bin/python -B /opt/alarmclock/install.py"))
+        files = json.loads((APP / "release211/manifest.json").read_text())["files"]
+        for name in (inputs.CONTROLLER, inputs.MIXER):
+            self.assertIn("music_assistant/" + name, files)
         if ALARM.exists():
             mixer = (ALARM / "adapter.py").read_bytes()
             previous = INSTALL["transform"](inputs.MIXER, mixer, reverse=True)

@@ -48,6 +48,7 @@ class FixtureProvider(MusicProvider):
             album.name = "Offline album"
             album.favorite = False
             album.metadata.genres = None
+            album.metadata.images = []
             album.provider_mappings = [MagicMock()]
             yield album
         if self.skipped:
@@ -66,9 +67,10 @@ def fixture(*, listed=None, rows=None, deletions=True):
     mass.cache.set = AsyncMock()
     mass.music.library_supported.return_value = True
     mass.music.genres.sync_media_item_genres = AsyncMock()
+    mass.music.favorites.record_from_provider = AsyncMock()
     mass.music.albums.get_library_item_sync_details = AsyncMock(return_value=None)
     mass.music.albums.add_item_to_library = AsyncMock(
-        side_effect=lambda item: N(item_id=listed[item.item_id], favorite=False)
+        side_effect=lambda item: N(item_id=listed[item.item_id], favorite=False, metadata=N(images=[]))
     )
     mass.music.get_controller.return_value = AsyncMock()
 
@@ -101,6 +103,10 @@ class CatalogueTests(unittest.IsolatedAsyncioTestCase):
     async def test_revoked_and_replaced_mappings_removed_without_previous_cache(self):
         provider, mass = fixture()
         await provider.sync_library(MediaType.ALBUM)
+        self.assertEqual(
+            [call.args for call in mass.music.favorites.record_from_provider.await_args_list],
+            [(INSTANCE, MediaType.ALBUM, item_id, False) for item_id in LISTED.values()],
+        )
         self.assertEqual(removed(mass), {(1, INSTANCE, "replaced"), (3, INSTANCE, "revoked")})
         controller = mass.music.get_controller.return_value
         controller.remove_item_from_library.assert_not_awaited()

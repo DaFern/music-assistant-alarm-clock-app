@@ -43,20 +43,71 @@ class AudiobookQueueMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.resolver = MediaResolver(self.host)
 
     async def resolve(self, item, *, start_item=None, userid="charlotte"):
-        return await self.resolver._resolve_media_items(
+        results = await self.resolver._resolve_media_items(
             item, start_item, userid=userid, queue_id="office",
         )
+        return [result.item for result in results]
 
     async def test_sparse_ui_book_gets_chapters_before_building_queue_item(self):
         partial = book()
         resolved, = await self.resolve(partial)
-        queued = build_queue_item("office", resolved)
+        queued = build_queue_item("office", resolved, userid="charlotte")
         wire = queued.to_dict()["media_item"]
         self.assertEqual(wire["metadata"]["chapters"], self.full.to_dict()["metadata"]["chapters"])
         self.assertEqual(wire["uri"], partial.uri)
         self.music.get_item_by_uri.assert_awaited_once_with(
             partial.uri, allow_update_metadata=False,
         )
+
+    async def test_pinned_copy_only_supplies_chapters(self):
+        pinned = ("abs_child", "42")
+        fetched = full_book(provider=pinned[0], item_id=pinned[1], resume=999999)
+        fetched.fully_played = True
+        lookup = AsyncMock(return_value=fetched)
+        self.music.audiobooks = NS(get_provider_item=lookup)
+        partial = book()
+        result, = await self.resolver._resolve_media_items(
+            partial, None, userid="charlotte", queue_id="office", played_copy=pinned,
+        )
+        lookup.assert_awaited_once_with(
+            "42", "abs_child", strict_provider_instance=True, allow_fallback=False,
+        )
+        self.music.get_item_by_uri.assert_not_awaited()
+        self.music.get_resume_position.assert_awaited_once_with(
+            result.item, userid="charlotte", pinned=pinned,
+        )
+        self.assertEqual(result.item.uri, partial.uri)
+        self.assertEqual(result.item.metadata.chapters, fetched.metadata.chapters)
+        self.assertEqual(result.item.resume_position_ms, 14210000)
+        self.assertFalse(result.item.fully_played)
+        self.assertIsNone(partial.metadata.chapters)
+
+    async def test_wrong_pinned_book_or_account_cannot_supply_chapters(self):
+        for provider, item in (("abs_parent", "42"), ("abs_child", "43")):
+            with self.subTest(provider=provider, item=item):
+                self.music.audiobooks = NS(get_provider_item=AsyncMock(
+                    return_value=full_book(provider=provider, item_id=item),
+                ))
+                with self.assertRaises(InvalidDataError):
+                    await self.resolver._resolve_media_items(
+                        book(), "10", userid="charlotte", queue_id="office",
+                        played_copy=("abs_child", "42"),
+                    )
+                self.music.get_item_by_uri.assert_not_awaited()
+
+    async def test_pinned_access_denial_and_cancellation_propagate(self):
+        from music_assistant_models.errors import InsufficientPermissions, ProviderPermissionDenied
+
+        for error in (InsufficientPermissions, ProviderPermissionDenied, asyncio.CancelledError):
+            with self.subTest(error=error):
+                self.music.audiobooks = NS(get_provider_item=AsyncMock(side_effect=error("stop")))
+                with self.assertRaises(error):
+                    await self.resolver._resolve_media_items(
+                        book(), None, userid="charlotte", queue_id="office",
+                        played_copy=("abs_child", "42"),
+                    )
+                self.music.get_item_by_uri.assert_not_awaited()
+                self.music.get_resume_position.assert_not_awaited()
 
     async def test_empty_chapter_list_is_hydrated_too(self):
         resolved, = await self.resolve(book(chapters=[]))
@@ -67,7 +118,7 @@ class AudiobookQueueMetadataTests(unittest.IsolatedAsyncioTestCase):
         resolved, = await self.resolve(partial)
         self.assertEqual(resolved.resume_position_ms, 14210000)
         self.music.get_resume_position.assert_awaited_once_with(
-            resolved, userid="charlotte",
+            resolved, userid="charlotte", pinned=None,
         )
         self.assertEqual(self.full.resume_position_ms, 999999)
         self.assertTrue(self.full.fully_played)
@@ -88,7 +139,7 @@ class AudiobookQueueMetadataTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cache_roundtrip_keeps_chapter_buttons_data(self):
         resolved, = await self.resolve(book())
-        queued = build_queue_item("office", resolved)
+        queued = build_queue_item("office", resolved, userid="charlotte")
         restored = QueueItem.from_cache(deepcopy(queued.to_cache()))
         self.assertEqual(len(restored.media_item.metadata.chapters), len(FIXTURE["chapters"]))
         self.assertEqual(
