@@ -1,4 +1,11 @@
-# Music Assistant — 2.11.1-alarmclock.1
+# Music Assistant — 2.11.1-alarmclock.2
+
+Reports confirmed pre-playback alarm failures by category and releases the
+failed track. HA-Alarm-Clock `a0dc67f` can then retry once after five seconds
+and use a repeating chime on an idle speaker. Unconfirmed starts stay blocked.
+Updating the app restarts Music Assistant and interrupts playback.
+
+## 2.11.1-alarmclock.1
 
 Updates the server to 2.11.1 and the frontend to 2.17.405.post1. Keeps the
 alarm companion, guarded snooze, Alexa recovery, chapter navigation, playback
@@ -6,7 +13,7 @@ profiles and Plex Connect changes. A rate-limited playback start now retains
 the newly loaded queue for retry.
 
 The release Dockerfile uses the official multi-architecture server image.
-`release211/server.patch` combines the fork at `6c865662f` and the app changes
+`release211/server.patch` combines the fork at `7a61ea56a` and the app changes
 against upstream `a94178f4a`. The build checks the upstream wheel, verifies
 all 43 file entries before installation and checks the installed bytes.
 `tests/integration/server-211-tests.patch` applies to the fork checkout for

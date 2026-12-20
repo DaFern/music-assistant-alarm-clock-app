@@ -2,11 +2,12 @@
 
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 from music_assistant_models.enums import MediaType, PlaybackState
-from music_assistant_models.errors import LoginFailed, ResourceTemporarilyUnavailable
+from music_assistant_models.errors import LoginFailed, MediaNotFoundError, ResourceTemporarilyUnavailable
 
+from music_assistant.controllers.player_queues.controller import PlayerQueuesController, _AlarmLoadFailure
 from music_assistant.controllers.streams.source_selection import SourceSelection
 from music_assistant.providers.alexa import AlexaPlayer
 from music_assistant.providers.alexa.echo_state import EchoPlaybackState, stream_key
@@ -14,6 +15,28 @@ from music_assistant.providers.alexa.flow_state import reconcile_missing_flow
 
 
 class RuntimeTests(IsolatedAsyncioTestCase):
+    async def test_idle_alarm_load_failure_precedes_volume_and_playback(self):
+        controller = MagicMock()
+        data = NS(queue=NS(ended=False), session_id="alarm-session")
+        controller._queue_data = {"speaker": data}
+        controller._open_session.return_value = data.session_id
+        controller.get_item.return_value = NS(available=True, media_item=None)
+        for error in (MediaNotFoundError("private detail"), TimeoutError("private detail")):
+            controller._load_item = AsyncMock(side_effect=error)
+            expected = TimeoutError if isinstance(error, TimeoutError) else _AlarmLoadFailure
+            with self.assertRaises(expected) as caught:
+                await PlayerQueuesController._play_index(
+                    controller, "speaker", 0, 0, False, idle_alarm=True,
+                    briefing_owner={"run_id": "alarm"},
+                )
+            if expected is _AlarmLoadFailure:
+                self.assertEqual(str(caught.exception), "stream_unavailable")
+            controller._end_session.assert_called_once_with(data, data.session_id)
+            controller._end_session.reset_mock()
+            controller._bind_briefing.assert_not_called()
+            controller.mass.players.play_media.assert_not_called()
+            controller._end_failed_start.assert_not_called()
+
     def test_flow_identity_includes_both_queue_and_protocol(self):
         url = "http://speaker/flow/session/queue/item/echo.mp3"
         identity = stream_key(url, protocol_id="echo", queue_id="queue")

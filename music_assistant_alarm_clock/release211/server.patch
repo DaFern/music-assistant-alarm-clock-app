@@ -1136,7 +1136,7 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..1993c953dd8bedd7d9d0dd11e42e9efd
      """Crossfade entries: the global on/off default, mode select and global-only duration."""
      smart_fades_available = mass.streams.smart_fades_available
 diff --git a/music_assistant/controllers/player_queues/controller.py b/music_assistant/controllers/player_queues/controller.py
-index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c01226645045 100644
+index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42de28c2560 100644
 --- a/music_assistant/controllers/player_queues/controller.py
 +++ b/music_assistant/controllers/player_queues/controller.py
 @@ -10,6 +10,7 @@ from __future__ import annotations
@@ -1181,7 +1181,18 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
  from music_assistant.helpers.uri import parse_uri
  from music_assistant.models.music_provider import ProviderStreamLimitError
  from music_assistant.models.player import Player, PlayerMedia
-@@ -316,6 +327,7 @@ class PlayerQueuesController(
+@@ -280,6 +291,10 @@ async def _resolve_audio_source_request(
+     return item if isinstance(item, str) else item.uri
+ 
+ 
++class _AlarmLoadFailure(Exception):
++    """The selected track failed before any player command was issued."""
++
++
+ class PlayerQueuesController(
+     QueueLoaderMixin,
+     PlaybackTrackerMixin,
+@@ -316,6 +331,7 @@ class PlayerQueuesController(
          self._smart_shuffle = SmartShuffle(self)
          self._managed_pool = ManagedPool(self)
          self._media_resolver = MediaResolver(self)
@@ -1189,7 +1200,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          self.manifest.name = "Player Queues controller"
          self.manifest.description = (
              "Music Assistant's core controller which manages the queues for all players."
-@@ -481,6 +493,50 @@ class PlayerQueuesController(
+@@ -481,6 +497,50 @@ class PlayerQueuesController(
          queue_data = self.queue_data_or_none(queue_id)
          return queue_data.queue if queue_data else None
  
@@ -1240,7 +1251,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      def queue_data(self, queue_id: str) -> PlayerQueueData:
          """
          Return the server-side record for a queue (raises if the queue is unknown).
-@@ -1171,7 +1227,14 @@ class PlayerQueuesController(
+@@ -1171,7 +1231,14 @@ class PlayerQueuesController(
          :param queue_id: queue_id of the playerqueue to handle the command.
          """
          self._check_player_permission(queue_id)
@@ -1256,7 +1267,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
  
      @api_command(
          "player_queues/play",
-@@ -1202,47 +1265,57 @@ class PlayerQueuesController(
+@@ -1202,47 +1269,57 @@ class PlayerQueuesController(
          """
          queue_id = self._resolve_queue_id(queue_id)
          self._check_player_permission(queue_id)
@@ -1355,7 +1366,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
  
      @api_command(
          "player_queues/play_pause",
-@@ -1358,6 +1431,35 @@ class PlayerQueuesController(
+@@ -1358,6 +1435,35 @@ class PlayerQueuesController(
                  queue_data.pending_skip_seconds -= seconds
              raise
  
@@ -1391,7 +1402,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      @api_command(
          "player_queues/seek",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1371,6 +1473,10 @@ class PlayerQueuesController(
+@@ -1371,6 +1477,10 @@ class PlayerQueuesController(
          :param queue_id: queue_id of the queue to handle the command.
          :param position: position in seconds to seek to in the current playing item.
          """
@@ -1402,7 +1413,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          self._check_player_permission(queue_id)
          queue = self._require_active_queue(queue_id)
          queue_player = self.mass.players.get_player(queue_id, True)
-@@ -1400,6 +1506,9 @@ class PlayerQueuesController(
+@@ -1400,6 +1510,9 @@ class PlayerQueuesController(
              )
          if queue.current_index is None:
              raise InvalidCommand(f"Queue {queue_player.name} has no current index.")
@@ -1412,7 +1423,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          # Publish the seek target before the player gets there to prevent progress snapback.
          queue.elapsed_time = position
          queue.elapsed_time_last_updated = time.time()
-@@ -1407,7 +1516,12 @@ class PlayerQueuesController(
+@@ -1407,7 +1520,12 @@ class PlayerQueuesController(
          if (protocol := self._get_file_seek_protocol(queue_player, queue, position)) is not None:
              await self._seek_in_file(queue, protocol, position)
              return
@@ -1426,7 +1437,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
  
      @api_command(
          "player_queues/resume",
-@@ -1488,6 +1602,86 @@ class PlayerQueuesController(
+@@ -1488,6 +1606,86 @@ class PlayerQueuesController(
                  translation_args=[queue.display_name],
              )
  
@@ -1513,7 +1524,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      @api_command(
          "player_queues/play_index",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1516,6 +1710,677 @@ class PlayerQueuesController(
+@@ -1516,6 +1714,734 @@ class PlayerQueuesController(
          self._check_player_permission(queue_id)
          await self._play_index(queue_id, index, seek_position or None, fade_in)
  
@@ -1811,6 +1822,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +        volume_level: int = 20,
 +        queue_modes: dict[str, Any] | None = None,
 +        snooze_release: str | None = None,
++        idle_only: bool = False,
 +    ) -> dict[str, Any]:
 +        """Start a selected library song, optionally with one finite delayed briefing."""
 +        self._check_player_permission(queue_id)
@@ -1859,9 +1871,12 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +                self.mass, run_id, message, tts_engine, language, voice, levels=levels
 +            )
 +        try:
-+            media = await self.mass.music.get_item_by_uri(track_uri)
++            try:
++                media = await self.mass.music.get_item_by_uri(track_uri)
++            except MediaNotFoundError as err:
++                raise _AlarmLoadFailure("library_missing") from err
 +            if not isinstance(media, Track) or not media.available:
-+                raise InvalidDataError("The selected alarm track is unavailable")  # noqa: TRY301 - roll back leased queue modes
++                raise _AlarmLoadFailure("library_unavailable")
 +            # Use MA's normal QueueItem builder, but not normal ADD's tail shuffle
 +            # or queue-source replacement policy. Append to the current live list.
 +            item = build_queue_item(queue_id, media, userid=self._queue_data[queue_id].userid)
@@ -1869,6 +1884,9 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +            if player is None:
 +                raise PlayerUnavailableError("Alarm player became unavailable")  # noqa: TRY301 - roll back leased queue modes
 +            queue = self._queue_data[queue_id].queue
++            idle = self._alarm_idle(queue_id)
++            if idle_only and not idle:
++                raise InvalidDataError("Alarm retry requires an idle speaker")
 +            prior = queue.current_item
 +            if snooze_release is not None:
 +                # Consume under the queue lock after all track/speech preparation.
@@ -1931,9 +1949,44 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +            if prepared is None:
 +                mixer.claim_music_run(queue_id, run_id)
 +            await self._play_index(
-+                queue_id, item.queue_item_id, 0, False, briefing=prepared, briefing_owner=owner
++                queue_id,
++                item.queue_item_id,
++                0,
++                False,
++                briefing=prepared,
++                briefing_owner=owner,
++                idle_alarm=idle,
 +            )
 +            return {"protocol": 2, "status": "playing"}
++        except _AlarmLoadFailure as err:
++            mixer.cancel(queue_id, run_id)
++            mixer.reject_run(queue_id, run_id)
++            self.logger.warning("Alarm track failed before playback: %s", err)
++            if snooze_release is not None and not dispatch_started:
++                raise InvalidDataError("Alarm snooze guard was not verified") from err
++            if dispatch_started:
++                data = self._queue_data[queue_id]
++                if mixer.alarm_segments.get(key) is not owner or not self._alarm_idle(queue_id):
++                    raise InvalidDataError("Alarm queue changed during loading") from err
++                data.queue.index_in_buffer = None
++                self.update_items(
++                    queue_id, [i for i in data.items if i.queue_item_id != owner["item_id"]]
++                )
++                await self._restore_alarm_queue_modes(queue_id, queue_modes)
++                mixer.alarm_segments.pop(key, None)
++            mixer.alarm_releases[queue_id, run_id] = {
++                "protocol": 2,
++                "owned": False,
++                "released": True,
++            }
++            return {
++                "protocol": 2,
++                "status": "not_started",
++                "reason": str(err),
++                "run_id": run_id,
++                "released": True,
++                "idle": self._alarm_idle(queue_id),
++            }
 +        except BaseException:
 +            mixer.cancel(queue_id, run_id)
 +            if not dispatch_started:
@@ -1943,6 +1996,21 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +        finally:
 +            if prepared is not None:
 +                prepared.source = ""
++
++    def _alarm_idle(self, queue_id: str) -> bool:
++        """Require a standalone idle player and queue for recovery."""
++        player = self.mass.players.get_player(queue_id)
++        return bool(
++            player is not None
++            and player.state.available
++            and self._queue_data[queue_id].queue.state == PlaybackState.IDLE
++            and player.state.playback_state == PlaybackState.IDLE
++            and player.state.active_source in (None, queue_id)
++            and not player.state.active_group
++            and not player.state.synced_to
++            and player.state.type != PlayerType.GROUP
++            and len(player.state.group_members or ()) <= 1
++        )
 +
 +    @api_command("player_queues/alarm_control", required_scope=Scope.QUEUES_CONTROL)
 +    @handle_play_action
@@ -2191,7 +2259,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      @api_command(
          "player_queues/transfer",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1543,6 +2408,9 @@ class PlayerQueuesController(
+@@ -1543,6 +2469,9 @@ class PlayerQueuesController(
          target_queue_id = self._resolve_queue_id(target_queue_id)
          self._check_player_permission(source_queue_id)
          self._check_player_permission(target_queue_id)
@@ -2201,7 +2269,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          # a switched-off target the transfer plays on is powered on before the locks are taken,
          # as a play action does: waiting for its device outlasts the wait for a player's lock.
          # The same goes for the switched-off members of a group it plays on
-@@ -1707,6 +2575,8 @@ class PlayerQueuesController(
+@@ -1707,6 +2636,8 @@ class PlayerQueuesController(
          # queue is active and preflight checks passed, update the queue details
          was_playing = queue.state == PlaybackState.PLAYING
          self._update_queue_from_player(player)
@@ -2210,7 +2278,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          queue_data = self._queue_data[queue_id]
          if (
              was_playing
-@@ -2502,6 +3372,186 @@ class PlayerQueuesController(
+@@ -2502,6 +3433,186 @@ class PlayerQueuesController(
              translation_args=[queue.display_name, protocol.display_name],
          )
  
@@ -2397,7 +2465,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      def _schedule_queue_save(self, queue_id: str) -> None:
          """Schedule the debounced write of the queue's state (and changed items) to the cache."""
          self.mass.call_later(
-@@ -3052,6 +4102,8 @@ class PlayerQueuesController(
+@@ -3052,6 +4163,8 @@ class PlayerQueuesController(
      def _clear(self, queue_id: str, skip_stop: bool = False) -> None:
          """Drop the queue's items and playback position, leaving user settings untouched."""
          queue = self._queue_data[queue_id].queue
@@ -2406,7 +2474,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          self.mass.streams.audio_processing.clear(queue_id)
          self.store_sources(queue, [])
          if queue.is_dynamic:
-@@ -3362,6 +4414,10 @@ class PlayerQueuesController(
+@@ -3362,6 +4475,11 @@ class PlayerQueuesController(
          index: int | str,
          seek_position: int | None,
          fade_in: bool,
@@ -2414,33 +2482,74 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
 +        allow_skip_on_error: bool = True,
 +        briefing: PreparedBriefing | None = None,
 +        briefing_owner: dict[str, Any] | None = None,
++        idle_alarm: bool = False,
      ) -> None:
          """
          Start playback of the queue at an item, or at the first playable item after it.
-@@ -3398,6 +4454,8 @@ class PlayerQueuesController(
+@@ -3398,6 +4516,8 @@ class PlayerQueuesController(
              if target_player is None:
                  raise PlayerUnavailableError(f"Player {queue_id} is not available")
              session_id = self._open_session(queue_id, queue_data)
-+            if briefing is not None or briefing_owner is not None:
++            if not idle_alarm and (briefing is not None or briefing_owner is not None):
 +                await self._bind_briefing(queue_id, session_id, briefing, briefing_owner)
              # handle resume point of audiobook(chapter) or podcast(episode)
              if seek_position is None:
                  seek_position = (
-@@ -3424,7 +4482,12 @@ class PlayerQueuesController(
+@@ -3423,9 +4543,50 @@ class PlayerQueuesController(
+ 
              # try to load the item, retry with next item if it fails
              requested_index = index
-             index, queue_item = await self._load_start_item(
+-            index, queue_item = await self._load_start_item(
 -                queue_id, queue_data, requested_index, seek_position, fade_in
-+                queue_id,
-+                queue_data,
-+                requested_index,
-+                seek_position,
-+                fade_in,
-+                allow_skip_on_error=allow_skip_on_error,
-             )
+-            )
++            if idle_alarm:
++                # Load just the selected track before touching the speaker. Normal
++                # queue exhaustion may skip tracks or stop the player.
++                try:
++                    queue_item = self.get_item(queue_id, index)
++                    if queue_item is None or not queue_item.available:
++                        raise _AlarmLoadFailure("item_unavailable")
++                    try:
++                        await self._load_item(
++                            queue_item, is_start=True, seek_position=seek_position, fade_in=fade_in
++                        )
++                    except (
++                        ResourceTemporarilyUnavailable,
++                        RetriesExhausted,
++                        ProviderStreamLimitError,
++                        RadioStreamRefusedError,
++                    ):
++                        raise
++                    except MediaNotFoundError as err:
++                        reason = (
++                            "source_denied"
++                            if getattr(err, "translation_key", None) == "media_not_available_for_user"
++                            else "stream_unavailable"
++                        )
++                        raise _AlarmLoadFailure(reason) from err
++                    except AudioError as err:
++                        raise _AlarmLoadFailure("audio_error") from err
++                except BaseException:
++                    self._end_session(queue_data, session_id)
++                    raise
++                if (
++                    queue_data.session_id != session_id
++                    or not self._alarm_idle(queue_id)
++                    or self.get_item(queue_id, index) is not queue_item
++                ):
++                    self._end_session(queue_data, session_id)
++                    raise InvalidDataError("Alarm player changed during loading")
++                await self._bind_briefing(queue_id, session_id, briefing, briefing_owner)
++                self._make_start_item_current(queue_id, queue_data, index, queue_item, 0)
++            else:
++                index, queue_item = await self._load_start_item(
++                    queue_id, queue_data, requested_index, seek_position, fade_in,
++                    allow_skip_on_error=allow_skip_on_error,
++                )
              # from its start the item plays anew; a start further in is a seek or a resume of
              # the playback it was in
-@@ -3499,14 +4562,34 @@ class PlayerQueuesController(
+             if index != requested_index or not seek_position:
+@@ -3499,14 +4660,34 @@ class PlayerQueuesController(
          queue_data.sleep_timer_stopped_target = None
          queue_data.halted_by_command = False
  
@@ -2475,7 +2584,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
          queue_data.session_id = queue_data.started_session_id = session_id
          self.release_unneeded_audio(queue_id)
          # a stream slot that is kept for the queue on a provider it does not go on with
-@@ -3525,6 +4608,8 @@ class PlayerQueuesController(
+@@ -3525,6 +4706,8 @@ class PlayerQueuesController(
          requested_index: int,
          seek_position: int,
          fade_in: bool,
@@ -2484,7 +2593,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
      ) -> tuple[int, QueueItem]:
          """Load the item to start at, or the first playable one after it; return its index and item."""
          queue = queue_data.queue
-@@ -3560,7 +4645,7 @@ class PlayerQueuesController(
+@@ -3560,7 +4743,7 @@ class PlayerQueuesController(
                      ResourceTemporarilyUnavailable,
                      RetriesExhausted,
                  ) as load_err:
@@ -2493,7 +2602,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
                          load_err,
                          (
                              ProviderStreamLimitError,
-@@ -3582,6 +4667,9 @@ class PlayerQueuesController(
+@@ -3582,6 +4765,9 @@ class PlayerQueuesController(
                      # the same actionable error.
                      if isinstance(err, MediaNotFoundError):
                          queue_item.available = False
@@ -2503,7 +2612,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..176c696c81b549fa1980e6a3e494c012
              next_index = self._get_next_index(queue_id, index, allow_repeat=False)
              if next_index is None and queue.is_dynamic and not refilled:
                  refilled = True
-@@ -3747,16 +4835,195 @@ class PlayerQueuesController(
+@@ -3747,16 +4933,195 @@ class PlayerQueuesController(
              if queue_data.play_action_refcount <= 0:
                  queue_data.play_action_refcount = 0
                  queue.extra_attributes[ATTR_PLAY_ACTION_IN_PROGRESS] = False

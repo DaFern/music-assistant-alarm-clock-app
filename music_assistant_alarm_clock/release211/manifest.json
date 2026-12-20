@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "6c865662f79b96e664a9a28252bcde1f9530314b",
+  "server": "7a61ea56a218907cc185c145b61c17df14ba6a95",
   "files": {
     "music_assistant/controllers/player_queues/alexa_recovery_timeline.py": {
       "before": null,
@@ -36,7 +36,7 @@
     },
     "music_assistant/controllers/player_queues/controller.py": {
       "before": "fa7846c19e967760ba66d013d449d96ce45d38a995533cd2cd9d8f6a63054a44",
-      "after": "3a76a92b7ff0c1617d0822e10bdcd982bf53f26cc92576090a927c0f5f88001d"
+      "after": "90db9150d3ea46f72659b50206752222158cc517952673b66a1168f6b8819ec1"
     },
     "music_assistant/controllers/player_queues/helpers.py": {
       "before": "3d42ec931db1b2272176c305ab90c6f81fc1cb2dc7d3c2f2b04316304d139b64",
@@ -176,14 +176,16 @@
     }
   },
   "plex_cases_sha256": "8782eba34abff47c4dca2331e7cf14afd7ded43e945c0a91612e8bf4f66da95c",
-  "patch_sha256": "d3d1f2b672ce4fc9566921e9095fa4c37a3776330aef5cb64106fec54fa17c87",
+  "patch_sha256": "f82ea8251240b64333890a1977d5f83904dab84cb6045c3a76883ddba98eea4b",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",
     "recover_alexa_flow": "b83c60a3dec8b2426b3c21bc30861c8b18e0cd788a42a87f99b34c804d7b3ed9",
     "briefing_test_start": "9ce5e4a51275721713eee94f5dd0fbfbb988003212b2a68087ba059522221dec",
     "alarm_capabilities": "6473ef861aa56bbff96ceaca2fb148678b2af852de813d8969dc65c47c00d43c",
-    "alarm_start": "a1de4f741478884fe23a47bf5eb1f511b748954ebf1d1ecdaa9cf8fcbb94a526",
-    "alarm_volume": "56558b6e1ee95c8b997ac939b9ef82bd2ef89d35ac34be35afb23f255332e75c"
+    "alarm_start": "3d9afb6d7cb45223bba7c7843f9674147a33a7a48bda60b2c7f8a7a3c0255e46",
+    "alarm_volume": "56558b6e1ee95c8b997ac939b9ef82bd2ef89d35ac34be35afb23f255332e75c",
+    "_alarm_idle": "5d09187cd34f831cf6e99d35261dd4d59b8e0349d39e6690d27bb41a1ef254d5",
+    "_play_index": "ea1cef242927444bf28002e6fa37298dc008760cc27f67d769067f8f6bd4f35d"
   }
 }

@@ -52,7 +52,8 @@ class GuardedSnoozeTests(unittest.TestCase):
     def test_release_matches_ci_and_preserves_overlay_order(self):
         recipe = json.loads((APP / "guarded_snooze.json").read_text())
         self.assertEqual(recipe["alarm_commit"], inputs.REV)
-        self.assertIn(inputs.REV, (APP.parent / ".github/workflows/alexa-offset-recovery.yml").read_text())
+        self.assertIn('ref: "a0dc67f67b681c19c1e3dd1578c4f26acee7816a"',
+                      (APP.parent / ".github/workflows/alexa-offset-recovery.yml").read_text())
         docker = (APP / "Dockerfile").read_text()
         self.assertLess(docker.index("prepare.py server /overlay"),
                         docker.index("RUN /app/venv/bin/python -B /opt/alarmclock/install.py"))

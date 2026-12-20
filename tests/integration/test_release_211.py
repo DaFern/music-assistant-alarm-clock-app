@@ -57,7 +57,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "6c865662f79b96e664a9a28252bcde1f9530314b")
+        self.assertEqual(MANIFEST["server"], "7a61ea56a218907cc185c145b61c17df14ba6a95")
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])
         self.assertEqual(runpy.run_path(str(RECIPE / "prepare.py"))["WHEEL_SHA"],
                          "f9a08bfb49d67ad2a90663d50dd126516e85d50c7eda8a2ee0a42bc49be2500e")

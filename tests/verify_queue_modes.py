@@ -41,10 +41,15 @@ root = alarm_project / "prototypes/ma_one_shot"
 expected = methods(adapt_commands("class Host:\n" + (root / "test_commands.py.txt").read_text()
                    + "\n" + (root / "alarm_commands.py.txt").read_text()))
 installed = methods(inspect.getsource(PlayerQueuesController))
+# The installed alarm_start extends the prototype with guarded load recovery.
+assert "alarm_start" in expected
 for name, body in expected.items():
+    if name == "alarm_start":
+        continue
     assert installed.get(name) == body, f"Installed method differs: {name}"
-for name in ("pause", "stop"):
+for name in ("pause", "stop", "alarm_start", "_alarm_idle", "_play_index"):
     assert hashlib.sha256(installed[name].encode()).hexdigest() == MANIFEST["queue_methods"][name]
+for name in ("pause", "stop"):
     source = inspect.getsource(inspect.unwrap(getattr(PlayerQueuesController, name)))
     assert source.index("_capture_alarm_external_command(") < source.index("cancel_queue(")
     assert "_confirm_alarm_external_command(alarm_command, alarm_command_succeeded)" in source
