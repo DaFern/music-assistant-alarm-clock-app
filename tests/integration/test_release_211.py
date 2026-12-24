@@ -8,7 +8,16 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from release211 import MANIFEST, RECIPE, SITE, digest, upstream, verify_installed
+from release211 import MANIFEST, RECIPE, SITE, OverlayChecks, digest, upstream, verify_installed
+
+
+class InfiniteMixOverlayTests(OverlayChecks, unittest.TestCase):
+    modules = (
+        "controllers/player_queues/managed_pool.py",
+        "controllers/player_queues/queue_loader.py",
+        "controllers/player_queues/playback_tracker.py",
+        "controllers/player_queues/infinite_mix.py",
+    )
 
 
 class ReleaseTests(unittest.TestCase):
@@ -57,7 +66,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "7a61ea56a218907cc185c145b61c17df14ba6a95")
+        self.assertEqual(MANIFEST["server"], "ba8246b051b024af11e5e3964a4a63dacc290adb")
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])
         self.assertEqual(runpy.run_path(str(RECIPE / "prepare.py"))["WHEEL_SHA"],
                          "f9a08bfb49d67ad2a90663d50dd126516e85d50c7eda8a2ee0a42bc49be2500e")

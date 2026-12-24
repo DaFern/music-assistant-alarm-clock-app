@@ -1,4 +1,20 @@
-# Music Assistant — 2.11.1-alarmclock.2
+# Music Assistant — 2.11.1
+
+## Next build
+
+Infinite Mix (Library) and Infinite Mix (Favorites) use the playback owner's
+existing Autoplay source exclusions and seasonal interval, even with Autoplay
+off. Explicitly selected music remains subject to normal access permissions.
+See [source filter settings](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/ba8246b051b024af11e5e3964a4a63dacc290adb/docs/autoplay-source-filters.md).
+
+The release Dockerfile uses the official multi-architecture server image.
+`release211/server.patch` combines the fork at `ba8246b05` and the app changes
+against upstream `a94178f4a`. The build checks the upstream wheel, verifies
+all 45 file entries before installation and checks the installed bytes.
+`tests/integration/server-211-tests.patch` applies to the fork checkout for
+offline tests only.
+
+## 2.11.1-alarmclock.2
 
 Reports confirmed pre-playback alarm failures by category and releases the
 failed track. HA-Alarm-Clock `a0dc67f` can then retry once after five seconds
@@ -11,14 +27,6 @@ Updates the server to 2.11.1 and the frontend to 2.17.405.post1. Keeps the
 alarm companion, guarded snooze, Alexa recovery, chapter navigation, playback
 profiles and Plex Connect changes. A rate-limited playback start now retains
 the newly loaded queue for retry.
-
-The release Dockerfile uses the official multi-architecture server image.
-`release211/server.patch` combines the fork at `7a61ea56a` and the app changes
-against upstream `a94178f4a`. The build checks the upstream wheel, verifies
-all 43 file entries before installation and checks the installed bytes.
-`tests/integration/server-211-tests.patch` applies to the fork checkout for
-offline tests only. Updating the app restarts Music Assistant and interrupts
-playback.
 
 ## 2.10.14-alarmclock.19
 

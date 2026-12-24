@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "7a61ea56a218907cc185c145b61c17df14ba6a95",
+  "server": "ba8246b051b024af11e5e3964a4a63dacc290adb",
   "files": {
     "music_assistant/controllers/player_queues/alexa_recovery_timeline.py": {
       "before": null,
@@ -42,6 +42,14 @@
       "before": "3d42ec931db1b2272176c305ab90c6f81fc1cb2dc7d3c2f2b04316304d139b64",
       "after": "97c4bd92187a1eec83faad40b18ad93327aff967c5fcb106f399846548388436"
     },
+    "music_assistant/controllers/player_queues/infinite_mix.py": {
+      "before": null,
+      "after": "bd8dea9d4c2ceb94d16fc7f9b14cd4f3e7f125fc6b381cfcbf03e1ef609553a8"
+    },
+    "music_assistant/controllers/player_queues/managed_pool.py": {
+      "before": "26ff0ff6177a2818df322d22dcc91d564e3bbdacb461382d4eafb34eb764ee63",
+      "after": "69b1c6e4b46dfcf7010b35c19b340ed111bae29c7b8ca1003100adee62ff04cf"
+    },
     "music_assistant/controllers/player_queues/media_resolver.py": {
       "before": "87127637c00a2982bec208fd3ba865893e94bc1983cd762d119de46cb811b345",
       "after": "2cf6928f0bcc0ee6b260b6c74adfbaed28136e2d95b216dd4463bd67dcddaf57"
@@ -52,11 +60,11 @@
     },
     "music_assistant/controllers/player_queues/playback_tracker.py": {
       "before": "1b31f6dc3ed0db1d855edafb819e3dc388f450816dd92d7e1a0b23455c89cf44",
-      "after": "d403a57250ffb18ba07302c92055666e7c3f1ff64898f3c6bada94b5ddfb1207"
+      "after": "e261c3986e7193005f80860bc4c5009137074e100d65af9d9f8685c84d7001b0"
     },
     "music_assistant/controllers/player_queues/queue_loader.py": {
       "before": "3f580d20a85db4ba93378faaab0dffacc5cdf8a25cd8f25e6f74ffad98fc8f68",
-      "after": "7eec2e5dbdfe84081eefdcd87566fc3ce7b7db9f8a0879f24b9e75a7fe1bce80"
+      "after": "e1d5a5d6c614fd4ef9b86a96aae6c8c79990a700940acef1bcd458511e8644dd"
     },
     "music_assistant/controllers/player_queues/state.py": {
       "before": "2568cf5ef57de2600e526bf38ae91251ca5ea5bd83ed1a9dc186ad84997e1bef",
@@ -176,7 +184,7 @@
     }
   },
   "plex_cases_sha256": "8782eba34abff47c4dca2331e7cf14afd7ded43e945c0a91612e8bf4f66da95c",
-  "patch_sha256": "f82ea8251240b64333890a1977d5f83904dab84cb6045c3a76883ddba98eea4b",
+  "patch_sha256": "df93ac95c1a5dd3f314f2d2329f580dd875d09b4c50def857329996506981f76",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

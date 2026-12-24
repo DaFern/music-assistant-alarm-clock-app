@@ -2844,6 +2844,454 @@ index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..be68cb156c0bb38a13d7eb628394e651
                      with self._show_play_action(queue_id, while_playing=True):
                          waiting.close()
                          return await fn(self, *args, **kwargs)
+diff --git a/music_assistant/controllers/player_queues/infinite_mix.py b/music_assistant/controllers/player_queues/infinite_mix.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..01187fef26db998b2713d0f24c00e24c2f8013e2
+--- /dev/null
++++ b/music_assistant/controllers/player_queues/infinite_mix.py
+@@ -0,0 +1,105 @@
++"""Source-aware sampling for the built-in, whole-library Infinite Mix playlists."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++from music_assistant_models.enums import SortField
++from music_assistant_models.media_items import Playlist, Track
++
++from music_assistant.controllers.music.favorites import without_disliked_tracks
++from music_assistant.controllers.player_queues.constants import MANAGED_POOL_TARGET
++from music_assistant.controllers.player_queues.playback_profile import require_catalogue_access
++from music_assistant.providers.builtin.constants import (
++    DYNAMIC_BUILTIN_PLAYLISTS,
++    INFINITE_MIX_FAVORITES,
++)
++
++if TYPE_CHECKING:
++    from music_assistant_models.auth import User
++    from music_assistant_models.media_items import MediaItemType
++    from music_assistant_models.queue_item import QueueItem
++
++    from music_assistant import MusicAssistant
++    from music_assistant.controllers.player_queues.autoplay_filters import SourceFilters
++
++
++def infinite_mix_id(item: MediaItemType) -> str | None:
++    """Recognize a built-in mix directly or through its library mapping."""
++    if not isinstance(item, Playlist) or not item.is_dynamic:
++        return None
++    if item.provider == "builtin" and item.item_id in DYNAMIC_BUILTIN_PLAYLISTS:
++        return item.item_id
++    for mapping in item.provider_mappings:
++        if mapping.provider_domain == "builtin" and mapping.item_id in DYNAMIC_BUILTIN_PLAYLISTS:
++            return mapping.item_id
++    return None
++
++
++def mix_kind(track: Track, policy: SourceFilters) -> str:
++    """Classify all copies before narrowing a library item to the shared catalogue."""
++    return policy.kind([track.provider, *(m.provider_instance for m in track.provider_mappings)])
++
++
++async def sample_mix(
++    mass: MusicAssistant,
++    owner: User,
++    mix_id: str,
++    policy: SourceFilters,
++    allowed: set[str] | None,
++) -> tuple[list[Track], list[Track]]:
++    """Sample bounded, separate pools so sparse results never relax source or favorites rules."""
++    active = set(mass.music.get_active_provider_instances())
++    if owner.provider_filter:
++        active.intersection_update(owner.provider_filter)
++    if allowed is not None:
++        active.intersection_update(allowed)
++    normal: list[Track] = []
++    seasonal: list[Track] = []
++    for kind, pool in (("normal", normal), ("seasonal", seasonal)):
++        instances = sorted(instance for instance in active if policy.kind([instance]) == kind)
++        if not instances:
++            continue
++        # Like the built-in generator, over-sample under the playback user's library
++        # context. The managed pool gates recency *after* the non-negotiable filters.
++        tracks = await mass.music.tracks.library_items(
++            favorite=True if mix_id == INFINITE_MIX_FAVORITES else None,
++            provider=instances,
++            limit=MANAGED_POOL_TARGET * 3,
++            sort_field=SortField.RANDOM,
++            summary=False,
++        )
++        for track in await without_disliked_tracks(mass, owner.user_id, tracks):
++            if mix_kind(track, policy) != kind or not any(
++                m.available and m.provider_instance in instances for m in track.provider_mappings
++            ):
++                continue
++            candidate = require_catalogue_access(track, active)
++            if (
++                isinstance(candidate, Track)
++                and candidate.available
++                and mass.music.is_item_playable_for_user(candidate, owner)
++            ):
++                pool.append(candidate)
++    return normal, seasonal
++
++
++def regular_run(
++    items: list[QueueItem], mix_uris: set[str], policy: SourceFilters, userid: str | None
++) -> int:
++    """Count preceding generated regular picks, including those restored from cache."""
++    count = 0
++    for item in reversed(items):
++        origin = item.origin.container if item.origin else None
++        if not origin or item.userid != userid or not isinstance(item.media_item, Track):
++            continue
++        if origin.uri not in mix_uris and not (
++            origin.provider == "builtin" and origin.item_id in DYNAMIC_BUILTIN_PLAYLISTS
++        ):
++            continue
++        if mix_kind(item.media_item, policy) != "normal":
++            break
++        count += 1
++        if count >= policy.interval - 1:
++            break
++    return count
+diff --git a/music_assistant/controllers/player_queues/managed_pool.py b/music_assistant/controllers/player_queues/managed_pool.py
+index e5c38a2c5d76a66625b294c214f3b9425040c096..4a6159ad5e271c027affee8fc87202bd191d1319 100644
+--- a/music_assistant/controllers/player_queues/managed_pool.py
++++ b/music_assistant/controllers/player_queues/managed_pool.py
+@@ -34,7 +34,7 @@ import logging
+ import math
+ from collections import deque
+ from contextlib import suppress
+-from dataclasses import dataclass, field
++from dataclasses import dataclass, field, replace
+ from enum import StrEnum
+ from typing import TYPE_CHECKING, cast
+ 
+@@ -44,6 +44,7 @@ from music_assistant_models.media_items import Track
+ 
+ from music_assistant.controllers.music.favorites import without_disliked_tracks
+ from music_assistant.controllers.music.recency import song_keys
++from music_assistant.controllers.player_queues.autoplay_filters import SourceFilters
+ from music_assistant.controllers.player_queues.constants import (
+     MANAGED_POOL_SOURCE_CAP,
+     MANAGED_POOL_TARGET,
+@@ -56,6 +57,11 @@ from music_assistant.controllers.player_queues.helpers import (
+     origin_for,
+     space_by_artist,
+ )
++from music_assistant.controllers.player_queues.infinite_mix import (
++    infinite_mix_id,
++    regular_run,
++    sample_mix,
++)
+ from music_assistant.controllers.player_queues.media_resolver import ResolvedItem
+ from music_assistant.controllers.player_queues.smart_fade_ordering import order_tracks
+ from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
+@@ -69,6 +75,7 @@ if TYPE_CHECKING:
+ 
+     from music_assistant.controllers.music.recency import RecencySnapshot, RecencyWindows
+     from music_assistant.controllers.player_queues.controller import PlayerQueuesController
++    from music_assistant.controllers.player_queues.state import PlayerQueueData
+ 
+ 
+ class PoolWeightModel(StrEnum):
+@@ -101,6 +108,8 @@ class DynamicSource:
+     multiplicity: int
+     fill_mode: DynamicFillMode
+     candidates: list[Track] = field(default_factory=list)
++    seasonal: list[Track] = field(default_factory=list)
++    policy: SourceFilters = field(default_factory=SourceFilters)
+ 
+ 
+ @dataclass(slots=True)
+@@ -142,6 +151,8 @@ class ManagedPool:
+         *,
+         is_initial: bool,
+         preceding_items: list[QueueItem] | None = None,
++        allowed: set[str] | None = None,
++        recovery_source: MediaItemType | None = None,
+     ) -> list[ResolvedItem]:
+         """
+         Build (or top up) the managed pool and return the tracks to add.
+@@ -153,6 +164,8 @@ class ManagedPool:
+             never does; False tops the pool up to its target from all of its sources.
+         :param preceding_items: The queue items the tracks will be placed behind, which the batch
+             is sized and deduped against. Defaults to all of the queue's items.
++        :param allowed: Shared catalogue for an interactive request.
++        :param recovery_source: Only refill this source when recovering an exhausted queue.
+         """
+         if (queue_data := self.queues.queue_data_or_none(queue_id)) is None:
+             # the queue was removed while this background refill was starting up
+@@ -161,7 +174,11 @@ class ManagedPool:
+         # a top-up folds the dynamic playlists in so all sources are mixed, weighted and
+         # recency-gated together; the initial fill, which only the tests run, skips them
+         sources, snapshot, windows = await self._gather(
+-            queue_id, queue_data.userid, include_dynamic=not is_initial
++            queue_id,
++            queue_data.userid,
++            include_dynamic=not is_initial,
++            allowed=allowed,
++            recovery_source=recovery_source,
+         )
+         if not sources:
+             return []
+@@ -197,12 +214,25 @@ class ManagedPool:
+                 preceding_track=preceding_track,
+             )
+             chosen = [picks[track] for track in ordered]
++        chosen = _pace_mix(
++            chosen,
++            sources,
++            items,
++            queue_data,
++            slots,
++            pool_keys,
++            pool_song_keys,
++            snapshot,
++            windows,
++        )
+         # Keep the existing finite-source bookkeeping after ordering: mark dispatched tracks,
+         # page more in and retire exhausted sources.
+         await self._reconcile_tracks(queue_id, sources, chosen, snapshot, windows)
+         return chosen
+ 
+-    async def blend(self, queue_id: str, sources: list[MediaItemType]) -> list[ResolvedItem]:
++    async def blend(
++        self, queue_id: str, sources: list[MediaItemType], *, allowed: set[str] | None = None
++    ) -> list[ResolvedItem]:
+         """
+         Pick the tracks that sources just added to a queue bring into its managed pool.
+ 
+@@ -213,6 +243,7 @@ class ManagedPool:
+ 
+         :param queue_id: The queue the sources were added to.
+         :param sources: The source items just added, already stored as the queue's sources.
++        :param allowed: Shared catalogue for the new sources.
+         """
+         if (queue_data := self.queues.queue_data_or_none(queue_id)) is None:
+             return []
+@@ -223,7 +254,7 @@ class ManagedPool:
+         all_sources = sum(1 for item in queue_data.source_items if _uri(item))
+         slots = math.ceil(MANAGED_POOL_TARGET * len(added) / all_sources)
+         added_sources, snapshot, windows = await self._gather(
+-            queue_id, queue_data.userid, include_dynamic=True, uris=set(added)
++            queue_id, queue_data.userid, include_dynamic=True, uris=set(added), allowed=allowed
+         )
+         if not added_sources:
+             return []
+@@ -239,9 +270,27 @@ class ManagedPool:
+             # change their order
+             space_artists=False,
+         )
++        chosen = _pace_mix(
++            chosen,
++            added_sources,
++            queue_data.items,
++            queue_data,
++            slots,
++            pool_keys,
++            pool_song_keys,
++            snapshot,
++            windows,
++        )
+         await self._reconcile_tracks(queue_id, added_sources, chosen, snapshot, windows)
+         return chosen
+ 
++    def mix_policy(self, sources: list[MediaItemType], userid: str | None) -> SourceFilters:
++        """Read the playback owner's policy only for built-in Infinite Mix generation."""
++        owner = get_current_user()
++        if owner and userid and owner.user_id == userid and any(map(infinite_mix_id, sources)):
++            return self.queues._autoplay.source_filters(owner.username)
++        return SourceFilters()
++
+     def forget(self, queue_id: str) -> None:
+         """Drop all materialized finite-source state for a queue (it was cleared or removed)."""
+         self._materialized.pop(queue_id, None)
+@@ -270,6 +319,8 @@ class ManagedPool:
+         *,
+         include_dynamic: bool,
+         uris: set[str] | None = None,
++        allowed: set[str] | None = None,
++        recovery_source: MediaItemType | None = None,
+     ) -> tuple[list[DynamicSource], RecencySnapshot, RecencyWindows]:
+         """
+         Fetch the candidates of a queue's sources, with the play history to gate them against.
+@@ -278,6 +329,8 @@ class ManagedPool:
+         :param userid: The user the queue plays for.
+         :param include_dynamic: Whether to include dynamic sources.
+         :param uris: Fetch only the sources with these uris; None fetches all of them.
++        :param allowed: Shared catalogue for the new sources.
++        :param recovery_source: The single source to recover at the end of a queue.
+         """
+         windows = self.queues.recency_windows()
+         snapshot = await self.mass.music.recency.snapshot(windows, userid=userid)
+@@ -285,28 +338,46 @@ class ManagedPool:
+         # played tracks while over-generating; allocate_refill still applies the authoritative gate
+         with track_filter(lambda track: not snapshot.track_recent(track, windows.song_seconds)):
+             sources = await self._collect_sources(
+-                queue_id, include_dynamic=include_dynamic, uris=uris
++                queue_id,
++                userid,
++                allowed,
++                recovery_source,
++                include_dynamic=include_dynamic,
++                uris=uris,
+             )
+         return sources, snapshot, windows
+ 
+     async def _collect_sources(
+-        self, queue_id: str, *, include_dynamic: bool, uris: set[str] | None = None
++        self,
++        queue_id: str,
++        userid: str | None,
++        allowed: set[str] | None,
++        recovery_source: MediaItemType | None,
++        *,
++        include_dynamic: bool,
++        uris: set[str] | None = None,
+     ) -> list[DynamicSource]:
+         """
+         Group the queue's source items into dynamic sources and fetch each one's candidates.
+ 
+         :param queue_id: The queue being filled.
++        :param userid: Playback owner when the refill started.
++        :param allowed: Shared catalogue for the new sources.
++        :param recovery_source: The single source to recover at the end of a queue.
+         :param include_dynamic: Whether to include dynamic sources; the initial fill, which only
+             the tests run, skips them.
+         :param uris: Collect only the sources with these uris; None collects all of them.
+         """
+-        if (queue_data := self.queues.queue_data_or_none(queue_id)) is None:
++        if (
++            queue_data := self.queues.queue_data_or_none(queue_id)
++        ) is None or queue_data.userid != userid:
+             # the queue was removed while earlier fetches of this refill were awaited
+             return []
+         # multiplicity = how often a source was added (adding a source more than once weights it up)
+         counts: dict[str, int] = {}
+         items: dict[str, MediaItemType] = {}
+-        for item in queue_data.source_items:
++        entries = [recovery_source] if recovery_source else queue_data.source_items
++        for item in entries:
+             if is_dynamic_source(item) and not include_dynamic:
+                 continue
+             if not (uri := _uri(item)):
+@@ -316,12 +387,33 @@ class ManagedPool:
+                 items.setdefault(uri, item)
+         if not items:
+             return []
++        owner = get_current_user()
++        policy = self.mix_policy(list(items.values()), userid)
+         materialized = self._materialized.setdefault(queue_id, {})
+         sources: list[DynamicSource] = []
+         for uri, media_item in items.items():
+             if is_dynamic_source(media_item):
+                 fill_mode = DynamicFillMode.DYNAMIC
+-                candidates = await self._fetch_dynamic(media_item, queue_data.userid)
++                mix_id = infinite_mix_id(media_item)
++                if mix_id and userid and (not owner or owner.user_id != userid):
++                    continue
++                if mix_id and owner and (policy.excluded or policy.seasonal):
++                    with suppress(MusicAssistantError):
++                        candidates, seasonal = await sample_mix(
++                            self.mass, owner, mix_id, policy, allowed
++                        )
++                        sources.append(
++                            DynamicSource(
++                                media_item,
++                                counts[uri],
++                                fill_mode,
++                                candidates,
++                                seasonal=seasonal,
++                                policy=policy,
++                            )
++                        )
++                    continue
++                candidates = await self._fetch_dynamic(media_item, userid)
+             else:
+                 # a finite source is materialized once, then its deque feeds (and is advanced by)
+                 # every refill so it plays through instead of recycling tracks that age out
+@@ -483,6 +575,79 @@ class ManagedPool:
+         )
+ 
+ 
++def _pace_mix(
++    chosen: list[ResolvedItem],
++    sources: list[DynamicSource],
++    items: list[QueueItem],
++    queue_data: PlayerQueueData,
++    slots: int,
++    pool_keys: set[Track],
++    pool_song_keys: set[tuple[str, str]],
++    snapshot: RecencySnapshot,
++    windows: RecencyWindows,
++) -> list[ResolvedItem]:
++    """Insert seasonal picks after ordering, displacing only generated mix tracks."""
++    policy = next((source.policy for source in sources if source.seasonal), None)
++    if not policy or not slots:
++        return chosen
++    uris = {
++        uri
++        for source in sources
++        if infinite_mix_id(source.media_item) and (uri := _uri(source.media_item))
++    }
++    # A blend fetches only newly added sources. Count the other mix's library
++    # alias as well, so a seasonal pick there still resets the interval.
++    uris.update(
++        uri for item in queue_data.source_items if infinite_mix_id(item) and (uri := _uri(item))
++    )
++    regular = regular_run(items, uris, policy, queue_data.userid)
++    positions = [
++        i
++        for i, pick in enumerate(chosen)
++        if pick.origin and pick.origin.container and pick.origin.container.uri in uris
++    ]
++    capacity = len(positions) + slots - len(chosen)
++    if not capacity or regular + len(positions) < policy.interval - 1:
++        return chosen
++    # Keep seasonal candidates out of the regular recency fallback. A seasonal
++    # pool with no fresh tracks can simply miss its turn.
++    taken = {cast("Track", pick.item) for pick in chosen}
++    blocked = pool_keys | taken
++    songs = pool_song_keys | {key for track in taken for key in song_keys(track)}
++    seasonal = []
++    for source in sources:
++        if source.seasonal:
++            batch = replace(source, candidates=source.seasonal)
++            batch.candidates = _eligible(batch, blocked, songs, snapshot, windows)
++            seasonal.append(batch)
++    extras = iter(
++        allocate_refill(
++            seasonal,
++            slots=capacity,
++            pool_keys=blocked,
++            pool_song_keys=songs,
++            snapshot=snapshot,
++            windows=windows,
++            space_artists=False,
++        )
++    )
++    picks = deque(chosen[i] for i in positions)
++    paced: list[ResolvedItem] = []
++    while len(paced) < capacity:
++        if regular >= policy.interval - 1 and (extra := next(extras, None)):
++            paced.append(extra)
++            regular = 0
++        elif picks:
++            paced.append(picks.popleft())
++            regular += 1
++        else:
++            break
++    for index, pick in zip(positions, paced, strict=False):
++        chosen[index] = pick
++    chosen.extend(paced[len(positions) :])
++    return chosen
++
++
+ def allocate_refill(
+     sources: list[DynamicSource],
+     *,
 diff --git a/music_assistant/controllers/player_queues/media_resolver.py b/music_assistant/controllers/player_queues/media_resolver.py
 index d2d220480d56d32bdfa5698d40269695ab28c525..f6f3b4f2cd25d418b875fbf63a0f6ab54d8e0e92 100644
 --- a/music_assistant/controllers/player_queues/media_resolver.py
@@ -3138,10 +3586,27 @@ index 0000000000000000000000000000000000000000..2dbe45231051c48741859fff3b4bf4b4
 +            setattr(data, name, value)
 +        raise
 diff --git a/music_assistant/controllers/player_queues/playback_tracker.py b/music_assistant/controllers/player_queues/playback_tracker.py
-index b7b5b0cf66ca84f7785552657714e824cf696247..db53eba7bfe16f0dc6f60fb101a951b34678249a 100644
+index b7b5b0cf66ca84f7785552657714e824cf696247..9ae10466f8ae5c26a0ffeccc6518c7ac8fc6653c 100644
 --- a/music_assistant/controllers/player_queues/playback_tracker.py
 +++ b/music_assistant/controllers/player_queues/playback_tracker.py
-@@ -191,11 +191,22 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
+@@ -60,6 +60,7 @@ from music_assistant.controllers.player_queues.helpers import (
+     played_as_part_of_album,
+     played_from_album,
+ )
++from music_assistant.controllers.player_queues.infinite_mix import infinite_mix_id
+ from music_assistant.controllers.streams.inband_titles import apply_heard_inband_title
+ from music_assistant.controllers.webserver.helpers.auth_middleware import (
+     set_current_user,
+@@ -73,7 +74,7 @@ from music_assistant.models.player import Player
+ from music_assistant.models.plugin import PluginProvider
+ 
+ if TYPE_CHECKING:
+-    from music_assistant_models.media_items import PlayableMediaItemType
++    from music_assistant_models.media_items import PlayableMediaItemType, Track
+     from music_assistant_models.player_queue import PlayerQueue, PlayLogEntry
+     from music_assistant_models.queue_item import QueueItem
+ 
+@@ -191,11 +192,22 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
          queue.smart_shuffle_active = self.is_smart_shuffle_active(queue)
          queue.items = len(self._queue_data[queue_id].items)
  
@@ -3164,7 +3629,7 @@ index b7b5b0cf66ca84f7785552657714e824cf696247..db53eba7bfe16f0dc6f60fb101a951b3
          if (
              queue.state == PlaybackState.PAUSED
              and not was_paused
-@@ -396,7 +407,10 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
+@@ -396,7 +408,10 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
          """
          queue_data = self._queue_data[queue.queue_id]
          elapsed_time_queue_total = player.corrected_elapsed_time or 0
@@ -3176,8 +3641,54 @@ index b7b5b0cf66ca84f7785552657714e824cf696247..db53eba7bfe16f0dc6f60fb101a951b3
              return queue.current_index, queue.elapsed_time
  
          # For each track that has been streamed/buffered to the player,
+@@ -769,21 +784,36 @@ class PlaybackTrackerMixin(_PlayerQueuesBase):
+                 # Restore the queue owner's user context so provider filters and
+                 # per-user logic (e.g. smart playlist dedup) are respected during
+                 # this background refill, mirroring _fill_dynamic_tracks.
++                owner_id = queue_data.userid
+                 playback_user = (
+-                    await self.mass.webserver.auth.get_user(queue_data.userid)
+-                    if queue_data.userid
+-                    else None
++                    await self.mass.webserver.auth.get_user(owner_id) if owner_id else None
+                 )
++                if owner_id and (not playback_user or queue_data.userid != owner_id):
++                    return False
+                 set_current_user(playback_user)
+                 # the refill runs as the owner, not as a user the scheduling call impersonated
+                 set_impersonated_user(None)
+-                dynamic_tracks = await self._media_resolver.get_dynamic_source_tracks(
+-                    dynamic_source
+-                )
+-                dynamic_tracks = await without_disliked_tracks(
+-                    self.mass, queue_data.userid, dynamic_tracks
++                policy = (
++                    self._managed_pool.mix_policy([dynamic_source], owner_id)
++                    if infinite_mix_id(dynamic_source)
++                    else None
+                 )
+-                if not await self._still_at_its_end(queue, queue_data, session_id):
++                if policy and (policy.excluded or policy.seasonal):
++                    picks = await self._managed_pool.fill(
++                        queue.queue_id, is_initial=False, recovery_source=dynamic_source
++                    )
++                    dynamic_tracks = [cast("Track", pick.item) for pick in picks]
++                else:
++                    dynamic_tracks = await self._media_resolver.get_dynamic_source_tracks(
++                        dynamic_source
++                    )
++                    dynamic_tracks = await without_disliked_tracks(
++                        self.mass, owner_id, dynamic_tracks
++                    )
++                if (
++                    not await self._still_at_its_end(queue, queue_data, session_id)
++                    or queue_data.userid != owner_id
++                ):
+                     return True
+                 if dynamic_tracks:
+                     queue_items = [
 diff --git a/music_assistant/controllers/player_queues/queue_loader.py b/music_assistant/controllers/player_queues/queue_loader.py
-index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03fc2b5f168 100644
+index ff744a60a642ef8945b7dd8384d2359721806f45..77d13e5b54b67d2106381503a895a323cb745157 100644
 --- a/music_assistant/controllers/player_queues/queue_loader.py
 +++ b/music_assistant/controllers/player_queues/queue_loader.py
 @@ -11,6 +11,8 @@ from __future__ import annotations
@@ -3205,9 +3716,11 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
  from music_assistant.controllers.player_queues.base import _PlayerQueuesBase
  from music_assistant.controllers.player_queues.constants import (
      CONF_DEFAULT_ENQUEUE_OPTION_LIVE_SOURCES,
-@@ -83,6 +87,12 @@ from music_assistant.controllers.player_queues.helpers import (
+@@ -82,7 +86,14 @@ from music_assistant.controllers.player_queues.helpers import (
+     played_from_album,
      replace_media_item,
  )
++from music_assistant.controllers.player_queues.infinite_mix import infinite_mix_id
  from music_assistant.controllers.player_queues.managed_pool import gate_tracks
 +from music_assistant.controllers.player_queues.playback_profile import (
 +    catalogue_uri,
@@ -3218,7 +3731,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
  from music_assistant.controllers.players.constants import SwitchedOffAction
  from music_assistant.controllers.streams.stream_sources import listed_as_unplayable
  from music_assistant.controllers.webserver.helpers.auth_middleware import (
-@@ -98,6 +108,7 @@ from music_assistant.helpers.provider_access import (
+@@ -98,6 +109,7 @@ from music_assistant.helpers.provider_access import (
      playback_user_or_stand_in,
      resolve_playback_user,
      resolve_playback_user_or_stand_in,
@@ -3226,7 +3739,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
  )
  from music_assistant.helpers.throttle_retry import (
      RequestPriority,
-@@ -201,7 +212,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -201,7 +213,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          if queue.ended and not continues_ended_queue and option != QueueOption.REPLACE:
              # mechanical clear: the shuffle state for this batch was already settled by the caller.
              # Replace is exempt: it swaps the whole queue below without ever emptying it.
@@ -3237,6 +3750,31 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
          player = self.mass.players.get_player(queue_id)
          # a player that stopped for its pause holds nothing of the queue anymore: the queue
          # plays on from its current item
+@@ -743,11 +758,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         queue = queue_data.queue
+         # restore the queue owner's user context so their music sources are respected during
+         # this background refill (dynamic-playlist generation honours the current user)
+-        playback_user = (
+-            await self.mass.webserver.auth.get_user(queue_data.userid)
+-            if queue_data.userid
+-            else None
+-        )
++        owner_id = queue_data.userid
++        playback_user = await self.mass.webserver.auth.get_user(owner_id) if owner_id else None
++        if owner_id and (not playback_user or queue_data.userid != owner_id):
++            return
+         set_current_user(playback_user)
+         # the refill runs as the owner, not as a user the scheduling call impersonated
+         set_impersonated_user(None)
+@@ -756,7 +770,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         # the tail cap below is a defensive ceiling so the unplayed tail never grows past
+         # MANAGED_POOL_MAX.
+         pool_tracks = await self._managed_pool.fill(queue_id, is_initial=False)
+-        if self._queue_data.get(queue_id) is not queue_data:
++        if self._queue_data.get(queue_id) is not queue_data or queue_data.userid != owner_id:
+             # the queue was removed or re-registered while tracks were fetched
+             return
+         # keep the unplayed tail within the bounded pool size (no current_index => nothing played yet)
 @@ -865,9 +879,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              return
          queue_data = self._queue_data[queue_id]
@@ -3621,14 +4159,44 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
 -                queue_id, queue_data.items[:insert_at] + picks, start_playing
 +            pool_tracks = _checked_items(
 +                await self._fill_rebuilt_pool(
-+                    queue_id, queue_data.items[:insert_at] + picks, start_playing
++                    queue_id, queue_data.items[:insert_at] + picks, start_playing, allowed
 +                ),
 +                allowed,
              )
              if option != QueueOption.REPLACE:
                  # the player may have moved on into the old tail during the fetch: what it holds,
-@@ -1654,7 +1798,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
-             queue_id, is_initial=False, preceding_items=preceding_items
+@@ -1629,7 +1773,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         self.update_next_item_on_player(queue_id)
+ 
+     async def _fill_rebuilt_pool(
+-        self, queue_id: str, preceding_items: list[QueueItem], start_playing: bool
++        self,
++        queue_id: str,
++        preceding_items: list[QueueItem],
++        start_playing: bool,
++        allowed: set[str] | None = None,
+     ) -> list[ResolvedItem]:
+         """
+         Return the tracks of a queue's rebuilt managed pool, each with the source it came from.
+@@ -1640,21 +1788,24 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         :param queue_id: The queue whose pool is rebuilt.
+         :param preceding_items: The queue items the tracks will be placed behind.
+         :param start_playing: Whether playback starts on the batch.
++        :param allowed: Shared catalogue for the new sources.
+         """
+         # the listener waits for the start, which a service's rate limit could hold up for
+         # minutes: the first batch takes what it gets right away, the refills wait it out
+         with without_rate_limit_waits() if start_playing else nullcontext():
+             tracks = await self._managed_pool.fill(
+-                queue_id, is_initial=False, preceding_items=preceding_items
++                queue_id, is_initial=False, preceding_items=preceding_items, allowed=allowed
+             )
+         if tracks or not start_playing:
+             return tracks
+         # with nothing to start on, the batch waits the rate limit out after all
+         return await self._managed_pool.fill(
+-            queue_id, is_initial=False, preceding_items=preceding_items
++            queue_id, is_initial=False, preceding_items=preceding_items, allowed=allowed
          )
  
 -    async def _blend_into_tail(self, queue_id: str, sources: list[MediaItemType]) -> None:
@@ -3638,16 +4206,35 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..8059a48ab7cf9e9403bef4dd6039b03f
          """
          Mix the share of sources just added to a dynamic queue into its upcoming items.
  
-@@ -1669,7 +1815,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1669,13 +1820,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # refill that hands out the same tracks
          self._set_transitioning(queue_id, True)
          try:
 -            tracks = await self._managed_pool.blend(queue_id, sources)
-+            tracks = _checked_items(await self._managed_pool.blend(queue_id, sources), allowed)
++            tracks = _checked_items(
++                await self._managed_pool.blend(queue_id, sources, allowed=allowed), allowed
++            )
              queue_items = _mixed_in_items(queue_id, tracks, queue_data.userid)
              if not queue_items:
                  return
-@@ -1891,7 +2037,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+             insert_at = self._first_unheld_index(queue_id)
+             if picks := self._play_next_picks(queue_id, insert_at):
+                 insert_at = queue_data.items.index(picks[-1], insert_at) + 1
++            if any(map(infinite_mix_id, sources)):
++                policy = self._managed_pool.mix_policy(sources, queue_data.userid)
++                if policy.seasonal_now and policy.seasonal:
++                    # The new batch was paced against existing mix picks. Preserve that
++                    # order while still blending with the finite tail.
++                    mix_uris = {s.uri for s in queue_data.source_items if infinite_mix_id(s)}
++                    for index in range(len(queue_data.items) - 1, insert_at - 1, -1):
++                        origin = queue_data.items[index].origin
++                        if origin and origin.container and origin.container.uri in mix_uris:
++                            insert_at = index + 1
++                            break
+             await self.load(
+                 queue_id,
+                 interleave_groups([queue_data.items[insert_at:], queue_items]),
+@@ -1891,7 +2055,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                  self.logger.exception(
                      "Plugin %s failed to prepare the start of queue %s", plugin.name, queue_id
                  )
