@@ -1,7 +1,7 @@
 {
   "source_tag": "2.17.405.post1",
   "source_commit": "ba3cff138e106b808efd6b3c6a2136cf59d9e288",
-  "patch_sha256": "c0a28bdb5c330c924dfddfe08051fdab11d04b23bf3da89669f525c9286721af",
-  "frontend_version": "2.17.405.post1+alarmclock.profile1.diag1.ready1",
-  "wheel": "music_assistant_frontend-2.17.405.post1+alarmclock.profile1.diag1.ready1-py3-none-any.whl"
+  "patch_sha256": "f6c66521ecab2299c0973d8c6508b885508d0f9f21333bb1c5254b20f18bbfde",
+  "frontend_version": "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1",
+  "wheel": "music_assistant_frontend-2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1-py3-none-any.whl"
 }

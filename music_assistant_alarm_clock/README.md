@@ -1,5 +1,15 @@
 # Music Assistant — 2.11.1
 
+## Unreleased — per-account Autoplay filters
+
+In **Settings → Players → Playback → Autoplay**, **Editing user** opens on your
+account. Choose whose settings to edit, then save or undo filter edits before
+switching accounts. Each user has their own enable switch, exclusions, seasonal
+sources, dates, timezone and spacing. Previously selected accounts inherit the
+old rules until first edited. Other accounts start with filters off.
+Autoplay and Infinite Mix use the playback owner's settings.
+The overlay pins server `7248691cc` and frontend `2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1`.
+
 ## 2.11.1-alarmclock.4
 
 In **Settings → Players → Playback → Autoplay**, choose users, excluded music

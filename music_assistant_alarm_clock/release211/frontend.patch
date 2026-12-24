@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..a658e6d79a3d8feaabd2aceaba8d269a5d8a3a21 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..282534fcb7d4b939d65977b39e7b22bc9868d9c0 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..a658e6d79a3d8feaabd2aceaba8d269a
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -296,6 +296,103 @@ index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf
    public async getPlayerQueues(): Promise<PlayerQueue[]> {
      // Get all registered PlayerQueues
      return this.sendCommand("player_queues/all");
+diff --git a/src/views/settings/EditConfig.vue b/src/views/settings/EditConfig.vue
+index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b89b1eb2a 100644
+--- a/src/views/settings/EditConfig.vue
++++ b/src/views/settings/EditConfig.vue
+@@ -273,6 +273,27 @@ const oldValuesInitialized = ref(false);
+ // entries reset to their default and not edited since: a save unsets their stored value
+ const resetKeys = ref(new Set<string>());
+
++// The account selector is navigation, not a saved setting. Playback qualifies
++// core keys, while the standalone core form uses the keys as sent.
++const isAutoplaySelector = (entry: ConfigEntryUI) =>
++  /^(?:core\/player_queues\/)?autoplay_edit_user$/.test(entry.key);
++const profileOwner = (entry: ConfigEntryUI) =>
++  /^(?:core\/player_queues\/)?autoplay_profile:([^:]+):/.exec(entry.key)?.[1];
++const editingUser = computed(
++  () => entries.value?.find(isAutoplaySelector)?.value,
++);
++const otherProfile = (entry: ConfigEntryUI) => {
++  const owner = profileOwner(entry);
++  return owner !== undefined && owner !== editingUser.value;
++};
++const profileDirty = computed(() =>
++  entries.value?.some(
++    (entry) =>
++      profileOwner(entry) &&
++      (resetKeys.value.has(entry.key) || isEdited(entry)),
++  ),
++);
++
+ // props
+ const props = withDefaults(defineProps<Props>(), {
+   outputProtocols: undefined,
+@@ -399,7 +420,8 @@ const requiredValuesPresent = computed(() =>
+   entries.value
+     ? allRequiredValuesPresent(
+         entries.value,
+-        (entry) => !entry.advanced || showAdvancedSettings.value,
++        (entry) =>
++          !otherProfile(entry) && (!entry.advanced || showAdvancedSettings.value),
+       )
+     : false,
+ );
+@@ -435,6 +457,7 @@ const snapshot = function (value: ConfigValueType): ConfigValueType {
+  * change it.
+  */
+ const isEdited = function (entry: ConfigEntryUI): boolean {
++  if (isAutoplaySelector(entry)) return false;
+   // Skip non-value entry types
+   if (VALUELESS_ENTRY_TYPES.includes(entry.type) || isInjected(entry)) {
+     return false;
+@@ -495,6 +518,7 @@ const action = async function (action: string, immediateApply: boolean) {
+ };
+
+ const onValueUpdate = function (entry: ConfigEntryUI, value: ConfigValueType) {
++  if (isAutoplaySelector(entry) && profileDirty.value) return;
+   entry.value = value;
+   resetKeys.value.delete(entry.key);
+   // If immediate_apply is set, emit the value change immediately
+@@ -535,7 +559,7 @@ const resetToDefaults = function () {
+   for (const entry of entries.value) {
+     // a hidden entry carries state the user never sees, such as housekeeping the
+     // server keeps in the config, so a reset leaves it as it is
+-    if (entry.hidden) continue;
++    if (entry.hidden || isAutoplaySelector(entry) || otherProfile(entry)) continue;
+     entry.value = entry.default_value;
+     if (unsetsOnReset(entry)) resetKeys.value.add(entry.key);
+   }
+@@ -668,11 +692,12 @@ const isDisabled = function (entry: ConfigEntryUI) {
+
+ // the form-wide disabled state is handed to every field
+ const isRowDisabled = function (entry: ConfigEntryUI) {
++  if (isAutoplaySelector(entry) && profileDirty.value) return true;
+   return props.disabled || isDisabled(entry);
+ };
+
+ const isVisible = function (entry: ConfigEntryUI) {
+-  if (entry.hidden) return false;
++  if (entry.hidden || otherProfile(entry)) return false;
+   // an unmet dependency can only be expressed by hiding these types
+   return !(
+     NON_INTERACTIVE_ENTRY_TYPES.includes(entry.type) && isDisabled(entry)
+@@ -750,6 +775,15 @@ const getCurrentValues = function () {
+  */
+ const getSaveValues = function () {
+   const values = getCurrentValues();
++  for (const entry of entries.value ?? []) {
++    if (
++      isAutoplaySelector(entry) ||
++      otherProfile(entry) ||
++      (profileOwner(entry) && !isEdited(entry) && !resetKeys.value.has(entry.key))
++    ) {
++      delete values[entry.key];
++    }
++  }
+   for (const key of resetKeys.value) {
+     if (key in values) values[key] = null;
+   }
 diff --git a/tests/composables/playbackLibrary.test.ts b/tests/composables/playbackLibrary.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6b9ee613cc51579ea1ebdaf607ce4a5d05f2c17
@@ -1077,3 +1174,58 @@ index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6
    });
  });
  
+diff --git a/tests/views/EditConfig.test.ts b/tests/views/EditConfig.test.ts
+index 0bf12e9e2ae3161f1d69e888137603263bd73dd7..9c513d5a7bb13e54e3917333cbca6f89bdcf45ec 100644
+--- a/tests/views/EditConfig.test.ts
++++ b/tests/views/EditConfig.test.ts
+@@ -103,6 +103,50 @@ describe("EditConfig", () => {
+     expect(renderedKeys(wrapper)).toEqual(["enable_feature", "feature_status"]);
+   });
+
++  it.each(["", "core/player_queues/"])(
++    "edits one Autoplay profile at a time with prefix '%s'",
++    async (prefix) => {
++      const selector = `${prefix}autoplay_edit_user`;
++      const first = `${prefix}autoplay_profile:a:autoplay_filters_enabled`;
++      const second = `${prefix}autoplay_profile:b:autoplay_filters_enabled`;
++      const wrapper = mountEntries([
++        entry({
++          key: selector,
++          type: ConfigEntryType.STRING,
++          value: "a",
++          default_value: "a",
++          options: [
++            { value: "a", title: "Alice" },
++            { value: "b", title: "Bob" },
++          ],
++        }),
++        entry({ key: first, type: ConfigEntryType.BOOLEAN, value: true, default_value: false }),
++        entry({ key: second, type: ConfigEntryType.BOOLEAN, value: false, default_value: false }),
++      ]);
++      const rows = () => wrapper.findAllComponents({ name: "ConfigEntryRow" });
++      expect(renderedKeys(wrapper)).toEqual([selector, first]);
++      rows()[0].vm.$emit("update:value", "b");
++      await nextTick();
++      expect(renderedKeys(wrapper)).toEqual([selector, second]);
++      expect(saveDisabled(wrapper)).toBe(true);
++      rows()[1].vm.$emit("update:value", true);
++      await nextTick();
++      expect(rows()[0].props("disabled")).toBe(true);
++      rows()[0].vm.$emit("update:value", "a");
++      await nextTick();
++      expect(renderedKeys(wrapper)).toEqual([selector, second]);
++      await wrapper.vm.submit();
++      expect(wrapper.emitted("submit")?.[0]?.[0]).toEqual({ [second]: true });
++      wrapper.vm.saveSucceeded({ [second]: true });
++      await nextTick();
++      expect(rows()[0].props("disabled")).toBe(false);
++      wrapper.vm.resetToDefaults();
++      await wrapper.vm.submit();
++      expect(wrapper.emitted("submit")?.[1]?.[0]).toEqual({ [second]: null });
++      expect(renderedKeys(wrapper)).toEqual([selector, second]);
++    },
++  );
++
+   it("fills in the entry a field points at and offers the value under its name", async () => {
+     const wrapper = mountEntries([
+       entry({

@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from music_assistant_models.enums import MediaType, PlaybackState
 from music_assistant_models.errors import LoginFailed, MediaNotFoundError, ResourceTemporarilyUnavailable
 
-from music_assistant.controllers.config.autoplay import autoplay_storage_values
-from music_assistant.controllers.player_queues.autoplay_filters import SourceFilters
+from music_assistant.controllers.config.autoplay import AutoplayEditor, save_autoplay_edit
+from music_assistant.controllers.player_queues.autoplay_filters import SourceFilters, autoplay_profile
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController, _AlarmLoadFailure
 from music_assistant.controllers.streams.source_selection import SourceSelection
 from music_assistant.providers.alexa import AlexaPlayer
@@ -19,19 +19,32 @@ from music_assistant.providers.alexa.flow_state import reconcile_missing_flow
 
 class RuntimeTests(IsolatedAsyncioTestCase):
     def test_picker_values_filter_only_the_selected_owner_after_a_source_rename(self):
-        settings = autoplay_storage_values({
-            "autoplay_filters_enabled": True, "autoplay_filter_users": ["alpha", "beta"],
+        users = {uid: NS(user_id=uid, username=name) for uid, name in (("1", "alpha"), ("2", "beta"))}
+        editor = AutoplayEditor(users, "1", {"p1": "Old name", "p2": "Holiday, music"})
+        storage = {}
+        legacy = {"autoplay_filters_enabled": True, "autoplay_filter_users": "alpha, beta",
+                  "autoplay_excluded_sources": "p2"}
+        mass = NS(config=NS(get=storage.get, get_raw_core_config_value=lambda _, key: legacy.get(key),
+                            set=lambda key, value, immediate: storage.update({key: value})))
+        changes = {
             "autoplay_excluded_sources": ["p1"], "autoplay_seasonal_sources": ["p1", "p2"],
             "autoplay_season_start": "11-05", "autoplay_season_end": "12-30",
             "autoplay_season_timezone": "UTC", "autoplay_season_interval": 4,
-        })
+        }
+        submitted = {"autoplay_profile:2:" + key: value for key, value in changes.items()}
+        save_autoplay_edit(mass, *editor.extract_edit(mass, submitted))
+        self.assertEqual(submitted, {})
+        self.assertEqual(set(storage), {"autoplay_profiles/2"})
+        users["2"].username = "renamed"
         names = {"p1": "New name", "p2": "Holiday, music"}
         now = datetime(2026, 12, 1, tzinfo=UTC)
-        owner = SourceFilters.from_settings(settings, "beta", names, now)
+        owner = SourceFilters.from_profile(autoplay_profile(mass, users["2"]), names, now)
         self.assertEqual(owner.kind(["p1"]), "excluded")
         self.assertEqual(owner.kind(["p2"]), "seasonal")
         self.assertEqual(owner.interval, 4)
-        self.assertEqual(SourceFilters.from_settings(settings, "other", names, now), SourceFilters())
+        other = SourceFilters.from_profile(autoplay_profile(mass, users["1"]), names, now)
+        self.assertEqual(other.kind(["p1"]), "normal")
+        self.assertEqual(other.kind(["p2"]), "excluded")
 
     async def test_idle_alarm_load_failure_precedes_volume_and_playback(self):
         controller = MagicMock()

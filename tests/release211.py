@@ -47,7 +47,8 @@ def upstream(name, installed):
     hunks = re.split(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n",
                      section, flags=re.MULTILINE)
     for start, body in reversed(list(zip(hunks[1::2], hunks[2::2], strict=True))):
-        changes = body.splitlines(keepends=True)
+        # Git also accepts a bare newline as an empty context line.
+        changes = [" \n" if line == "\n" else line for line in body.splitlines(keepends=True)]
         old = [line[1:] for line in changes if line[0] in " -"]
         new = [line[1:] for line in changes if line[0] in " +"]
         index = int(start) - bool(new)

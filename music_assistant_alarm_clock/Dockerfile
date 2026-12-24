@@ -16,7 +16,7 @@ WORKDIR /source
 ENV NODE_OPTIONS=--max-old-space-size=3072 CI=true
 RUN npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile --ignore-scripts \
     && npm exec --yes --package=pnpm@11.8.0 -- pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile=/source/vitest.json \
-       tests/composables/playbackLibrary.test.ts tests/composables/playbackLibraryTransport.test.ts tests/layouts/PlayerTrackDetails.test.ts \
+       tests/composables/playbackLibrary.test.ts tests/composables/playbackLibraryTransport.test.ts tests/layouts/PlayerTrackDetails.test.ts tests/views/EditConfig.test.ts \
     && npm exec --yes --package=pnpm@11.8.0 -- pnpm build \
     && mkdir /wheel \
     && /opt/frontend-build/bin/python -c 'from setuptools.build_meta import build_wheel; build_wheel("/wheel")' \
