@@ -1,6 +1,6 @@
 # Music Assistant — 2.11.1
 
-## Unreleased — per-account Autoplay filters
+## 2.11.1-alarmclock.5 — per-account Autoplay filters
 
 In **Settings → Players → Playback → Autoplay**, **Editing user** opens on your
 account. Choose whose settings to edit, then save or undo filter edits before
@@ -8,6 +8,9 @@ switching accounts. Each user has their own enable switch, exclusions, seasonal
 sources, dates, timezone and spacing. Previously selected accounts inherit the
 old rules until first edited. Other accounts start with filters off.
 Autoplay and Infinite Mix use the playback owner's settings.
+See [source filter settings](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/7248691cc8dc0d84c880541b3ac5aca6933cda75/docs/autoplay-source-filters.md).
+Updating the app restarts Music Assistant and interrupts playback.
+
 The overlay pins server `7248691cc` and frontend `2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1`.
 
 ## 2.11.1-alarmclock.4
