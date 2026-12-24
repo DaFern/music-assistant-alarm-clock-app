@@ -1,10 +1,10 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "7248691cc8dc0d84c880541b3ac5aca6933cda75",
+  "server": "0b76291d1546a85d9a6b037371c6ef779b9734f3",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
-      "after": "2719224897467d99c643473a7db66bc1bbfa80b4a60be4d079dc469cedb5a1b2"
+      "after": "87165ea32cb64a4fe493b9f159806cfce65836761bef21cb216defa06560b128"
     },
     "music_assistant/controllers/config/core.py": {
       "before": "5986a5093c566ede733f583a6ca606b4c0a4684eb1ba9b0de4ae92baac92c3c6",
@@ -24,7 +24,7 @@
     },
     "music_assistant/controllers/player_queues/autoplay_filters.py": {
       "before": null,
-      "after": "78959a109557b7d5447e373f5de3ba10a940ea01f7a6c29dceefc83a4a7bb45b"
+      "after": "3fd5a8ad42a1f595890e3e3dc18cc48f22d4f50a0ea6a490087ee014439141ee"
     },
     "music_assistant/controllers/player_queues/base.py": {
       "before": "25d055c7c6a3eb007b348986beadc39e660cde6ae507e8ed09183696db96f6d5",
@@ -40,7 +40,7 @@
     },
     "music_assistant/controllers/player_queues/config.py": {
       "before": "f5b55f95fd16524134c79cc8acffddd19440d3d3680713ed27daa903ff75ee22",
-      "after": "5f487cae6c7462dd65d8974666d93cf23e8741e107fd738bb92257a2c7c30fb8"
+      "after": "cc1a5fb70b332896539f2713191110365dd57e2669709cf12131a4bbf8ed032c"
     },
     "music_assistant/controllers/player_queues/controller.py": {
       "before": "fa7846c19e967760ba66d013d449d96ce45d38a995533cd2cd9d8f6a63054a44",
@@ -84,7 +84,7 @@
     },
     "music_assistant/controllers/player_queues/strings.json": {
       "before": "39a58cbd7f294c74a8193db3e30f43199da75f3ef397a01ce6909289fca2d13f",
-      "after": "4c4468c4ec29582d3b4f419e9d04211a5c918db49ee245037101339f17038327"
+      "after": "dec24723995d00a82f43f3e466f8c088689755b652566ccab835b6c4305c786d"
     },
     "music_assistant/controllers/players/announcements.py": {
       "before": "c924a2fefc95b6c63d25ecc4db676e2aeec87edd1a4d46df5a285eeb0cf7b241",
@@ -188,11 +188,11 @@
     },
     "music_assistant/translations/en.json": {
       "before": "7e0a0f4e8fadffe5da2ebd27e81a2dde2b61d7fda93b8e27d145d183c896d4f3",
-      "after": "d11916efd218694e3b51fd74a058284508651d42a3c89cabe7185b5616dbb83d"
+      "after": "711c9d0a875f4f3f8dfee13d207d2a25d47367ffadded4ba1970913cd4f064de"
     }
   },
   "plex_cases_sha256": "8782eba34abff47c4dca2331e7cf14afd7ded43e945c0a91612e8bf4f66da95c",
-  "patch_sha256": "1602389b2b12a02894045ac2dd1992f90cbb5f70f12ece3157bd5e676c56126c",
+  "patch_sha256": "217f6e7332f8c25c06f17000992330c65128cab5a4a9244dea3a2148d7d27de2",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

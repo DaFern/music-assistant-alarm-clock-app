@@ -58,7 +58,7 @@ class RecipeTests(unittest.TestCase):
         docker = (APP / "Dockerfile").read_text()
         self.assertIn("COPY release211/server.patch release211/manifest.json", docker)
         self.assertIn("/opt/alarmclock/install.py", docker)
-        self.assertIn('version: "2.11.1-alarmclock.5"', (APP / "config.yaml").read_text())
+        self.assertIn('version: "2.11.1-alarmclock.6"', (APP / "config.yaml").read_text())
         profile = json.loads((APP / "playback_profile.json").read_text())
         for name, record in profile["files"].items():
             self.assertEqual(manifest["preserve"][name], record["after"])

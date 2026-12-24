@@ -1,5 +1,22 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.6 — seasonal calendars and dynamic frequency
+
+In **Settings → Players → Playback → Autoplay**, select the account and tap
+**Season first day** or **Season last day** to pick a month and day. Both
+dates repeat each year, including seasons that run across New Year.
+
+Turn on **Dynamic seasonal frequency** to gradually mix in more seasonal
+tracks as the season progresses. The two sliders default to one in 12 at
+the start and one in 3 at the end. Autoplay and Infinite Mix use the playback
+owner's local dates and timezone. The setting starts off; switching it off
+again restores the saved fixed interval.
+
+See [source filter settings](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/0b76291d1546a85d9a6b037371c6ef779b9734f3/docs/autoplay-source-filters.md).
+Updating the app restarts Music Assistant and interrupts playback.
+
+The overlay pins server `0b76291d1` and frontend `2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2`.
+
 ## 2.11.1-alarmclock.5 — per-account Autoplay filters
 
 In **Settings → Players → Playback → Autoplay**, **Editing user** opens on your

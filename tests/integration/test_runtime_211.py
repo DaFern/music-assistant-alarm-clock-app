@@ -42,6 +42,15 @@ class RuntimeTests(IsolatedAsyncioTestCase):
         self.assertEqual(owner.kind(["p1"]), "excluded")
         self.assertEqual(owner.kind(["p2"]), "seasonal")
         self.assertEqual(owner.interval, 4)
+        save_autoplay_edit(mass, *editor.extract_edit(mass, {
+            "autoplay_profile:2:autoplay_season_dynamic": True,
+            "autoplay_profile:2:autoplay_season_interval_start": 13,
+            "autoplay_profile:2:autoplay_season_interval_end": 2,
+        }))
+        profile = autoplay_profile(mass, users["2"])
+        self.assertEqual(SourceFilters.from_profile(profile, names, now).interval, 8)
+        self.assertEqual(profile["autoplay_season_interval"], 4)
+        self.assertFalse(autoplay_profile(mass, users["1"])["autoplay_season_dynamic"])
         other = SourceFilters.from_profile(autoplay_profile(mass, users["1"]), names, now)
         self.assertEqual(other.kind(["p1"]), "normal")
         self.assertEqual(other.kind(["p2"]), "excluded")

@@ -1,9 +1,9 @@
 diff --git a/music_assistant/controllers/config/autoplay.py b/music_assistant/controllers/config/autoplay.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..601ebadc578963b2076276ad6d869071fb680ff6
+index 0000000000000000000000000000000000000000..002e3a12cb4a47d2950148487e1912cbb82cc19e
 --- /dev/null
 +++ b/music_assistant/controllers/config/autoplay.py
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,211 @@
 +"""Project per-account Autoplay profiles onto the core settings form."""
 +
 +from __future__ import annotations
@@ -20,10 +20,13 @@ index 0000000000000000000000000000000000000000..601ebadc578963b2076276ad6d869071
 +from music_assistant.controllers.player_queues.autoplay_filters import (
 +    CONF_AUTOPLAY_EXCLUDED_SOURCES,
 +    CONF_AUTOPLAY_FILTER_USERS,
++    CONF_AUTOPLAY_SEASON_INTERVAL_END,
++    CONF_AUTOPLAY_SEASON_INTERVAL_START,
 +    CONF_AUTOPLAY_SEASONAL_SOURCES,
 +    FILTER_DEFAULTS,
 +    PROFILE_ROOT,
 +    autoplay_profile,
++    dynamic_intervals,
 +)
 +
 +if TYPE_CHECKING:
@@ -118,6 +121,15 @@ index 0000000000000000000000000000000000000000..601ebadc578963b2076276ad6d869071
 +            elif type(value) is not type(default) or (type(value) is int and not 2 <= value <= 25):
 +                raise InvalidDataError(f"Invalid value for {field}")
 +            changes[field] = value
++        if (
++            owner
++            and (
++                CONF_AUTOPLAY_SEASON_INTERVAL_START in changes
++                or CONF_AUTOPLAY_SEASON_INTERVAL_END in changes
++            )
++            and not dynamic_intervals({**autoplay_profile(mass, owner), **changes})
++        ):
++            raise InvalidDataError("The season start interval must exceed the end interval")
 +        return (owner, changes) if owner else None
 +
 +
@@ -643,14 +655,15 @@ index 10e227bea7bae8b7af66f0137e8d245721d1eef4..1f75e946e5ea32d22e7f97e3c32afa6a
          Return a fresh batch of library tracks for the 'infinite library mix' mode.
 diff --git a/music_assistant/controllers/player_queues/autoplay_filters.py b/music_assistant/controllers/player_queues/autoplay_filters.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..183c794e455b9c0ad33d3e97ac26e1e5563a4999
+index 0000000000000000000000000000000000000000..84077d396f9a9223c4f57f6a64cc27edd55c556e
 --- /dev/null
 +++ b/music_assistant/controllers/player_queues/autoplay_filters.py
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,209 @@
 +"""Opt-in source filters for background music Autoplay."""
 +
 +from __future__ import annotations
 +
++from calendar import isleap
 +from collections import Counter
 +from dataclasses import dataclass
 +from datetime import date, datetime
@@ -674,8 +687,13 @@ index 0000000000000000000000000000000000000000..183c794e455b9c0ad33d3e97ac26e1e5
 +CONF_AUTOPLAY_SEASON_START = "autoplay_season_start"
 +CONF_AUTOPLAY_SEASON_END = "autoplay_season_end"
 +CONF_AUTOPLAY_SEASON_TIMEZONE = "autoplay_season_timezone"
++CONF_AUTOPLAY_SEASON_DYNAMIC = "autoplay_season_dynamic"
 +CONF_AUTOPLAY_SEASON_INTERVAL = "autoplay_season_interval"
++CONF_AUTOPLAY_SEASON_INTERVAL_START = "autoplay_season_interval_start"
++CONF_AUTOPLAY_SEASON_INTERVAL_END = "autoplay_season_interval_end"
 +DEFAULT_SEASON_INTERVAL = 8
++DEFAULT_SEASON_INTERVAL_START = 12
++DEFAULT_SEASON_INTERVAL_END = 3
 +PROFILE_ROOT = "autoplay_profiles"
 +FILTER_DEFAULTS: dict[str, ConfigValueType] = {
 +    CONF_AUTOPLAY_FILTERS_ENABLED: False,
@@ -684,7 +702,10 @@ index 0000000000000000000000000000000000000000..183c794e455b9c0ad33d3e97ac26e1e5
 +    CONF_AUTOPLAY_SEASON_START: "",
 +    CONF_AUTOPLAY_SEASON_END: "",
 +    CONF_AUTOPLAY_SEASON_TIMEZONE: "UTC",
++    CONF_AUTOPLAY_SEASON_DYNAMIC: False,
 +    CONF_AUTOPLAY_SEASON_INTERVAL: DEFAULT_SEASON_INTERVAL,
++    CONF_AUTOPLAY_SEASON_INTERVAL_START: DEFAULT_SEASON_INTERVAL_START,
++    CONF_AUTOPLAY_SEASON_INTERVAL_END: DEFAULT_SEASON_INTERVAL_END,
 +}
 +
 +
@@ -731,17 +752,44 @@ index 0000000000000000000000000000000000000000..183c794e455b9c0ad33d3e97ac26e1e5
 +    return month, day
 +
 +
-+def in_season(now: datetime, start: object, end: object, timezone: object) -> bool:
-+    """Use recurring, inclusive calendar dates in the configured local timezone."""
++def _season_progress(now: datetime, start: object, end: object, timezone: object) -> float | None:
++    """Return progress across inclusive local dates, or None outside the season."""
 +    try:
 +        if not isinstance(timezone, str) or now.tzinfo is None:
-+            return False
++            return None
 +        first, last = _month_day(start), _month_day(end)
-+        local = now.astimezone(ZoneInfo(timezone))
++        local = now.astimezone(ZoneInfo(timezone)).date()
 +    except ValueError, ZoneInfoNotFoundError:
-+        return False
++        return None
 +    day = local.month, local.day
-+    return first <= day <= last if first <= last else day >= first or day <= last
++    wraps = first > last
++    active = day >= first or day <= last if wraps else first <= day <= last
++    if not active:
++        return None
++    start_year = local.year - int(wraps and day <= last)
++    end_year = start_year + int(wraps)
++    # Preserve month/day comparisons at a leap-day boundary in ordinary years.
++    if first == (2, 29) and not isleap(start_year):
++        first = (3, 1)
++    if last == (2, 29) and not isleap(end_year):
++        last = (2, 28)
++    start_date = date(start_year, *first)
++    span = (date(end_year, *last) - start_date).days
++    return (local - start_date).days / span if span else 1.0
++
++
++def in_season(now: datetime, start: object, end: object, timezone: object) -> bool:
++    """Use recurring, inclusive calendar dates in the configured local timezone."""
++    return _season_progress(now, start, end, timezone) is not None
++
++
++def dynamic_intervals(settings: Mapping[str, object]) -> tuple[int, int] | None:
++    """Return valid intervals for an increasing seasonal share."""
++    start = settings.get(CONF_AUTOPLAY_SEASON_INTERVAL_START, DEFAULT_SEASON_INTERVAL_START)
++    end = settings.get(CONF_AUTOPLAY_SEASON_INTERVAL_END, DEFAULT_SEASON_INTERVAL_END)
++    if type(start) is int and type(end) is int and 2 <= end < start <= 25:
++        return start, end
++    return None
 +
 +
 +@dataclass(frozen=True, slots=True)
@@ -783,17 +831,20 @@ index 0000000000000000000000000000000000000000..183c794e455b9c0ad33d3e97ac26e1e5
 +        interval = (
 +            interval if type(interval) is int and 2 <= interval <= 25 else DEFAULT_SEASON_INTERVAL
 +        )
-+        return cls(
-+            excluded,
-+            seasonal,
-+            in_season(
-+                now,
-+                settings.get(CONF_AUTOPLAY_SEASON_START),
-+                settings.get(CONF_AUTOPLAY_SEASON_END),
-+                settings.get(CONF_AUTOPLAY_SEASON_TIMEZONE),
-+            ),
-+            interval,
++        progress = _season_progress(
++            now,
++            settings.get(CONF_AUTOPLAY_SEASON_START),
++            settings.get(CONF_AUTOPLAY_SEASON_END),
++            settings.get(CONF_AUTOPLAY_SEASON_TIMEZONE),
 +        )
++        if (
++            progress is not None
++            and settings.get(CONF_AUTOPLAY_SEASON_DYNAMIC) is True
++            and (bounds := dynamic_intervals(settings))
++        ):
++            start, end = bounds
++            interval = round(start + (end - start) * progress)
++        return cls(excluded, seasonal, progress is not None, interval)
 +
 +    def kind(self, sources: Iterable[str]) -> str:
 +        """Prioritize excluded mappings and restrict seasonal tracks to the paced pool."""
@@ -1375,10 +1426,10 @@ index 0000000000000000000000000000000000000000..db8ed0e6fa2ab4e26ee4c1683fa69cf2
 +        "position": selected.position,
 +    }
 diff --git a/music_assistant/controllers/player_queues/config.py b/music_assistant/controllers/player_queues/config.py
-index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..1993c953dd8bedd7d9d0dd11e42e9efdf81339f2 100644
+index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..61e13f4a15902409686238eb09860f9e8178f728 100644
 --- a/music_assistant/controllers/player_queues/config.py
 +++ b/music_assistant/controllers/player_queues/config.py
-@@ -40,6 +40,17 @@ from music_assistant.controllers.player_queues.autoplay import (
+@@ -40,6 +40,22 @@ from music_assistant.controllers.player_queues.autoplay import (
      AUTOPLAY_MODE_DEFAULT_VALUE,
      AutoplayMode,
  )
@@ -1386,17 +1437,22 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..1993c953dd8bedd7d9d0dd11e42e9efd
 +    CONF_AUTOPLAY_EXCLUDED_SOURCES,
 +    CONF_AUTOPLAY_FILTER_USERS,
 +    CONF_AUTOPLAY_FILTERS_ENABLED,
++    CONF_AUTOPLAY_SEASON_DYNAMIC,
 +    CONF_AUTOPLAY_SEASON_END,
 +    CONF_AUTOPLAY_SEASON_INTERVAL,
++    CONF_AUTOPLAY_SEASON_INTERVAL_END,
++    CONF_AUTOPLAY_SEASON_INTERVAL_START,
 +    CONF_AUTOPLAY_SEASON_START,
 +    CONF_AUTOPLAY_SEASON_TIMEZONE,
 +    CONF_AUTOPLAY_SEASONAL_SOURCES,
 +    DEFAULT_SEASON_INTERVAL,
++    DEFAULT_SEASON_INTERVAL_END,
++    DEFAULT_SEASON_INTERVAL_START,
 +)
  from music_assistant.controllers.player_queues.constants import (
      CONF_AUTOPLAY_ENABLED,
      CONF_AUTOPLAY_MODE,
-@@ -121,6 +132,7 @@ def core_config_entries(mass: MusicAssistant) -> tuple[ConfigEntry, ...]:
+@@ -121,6 +137,7 @@ def core_config_entries(mass: MusicAssistant) -> tuple[ConfigEntry, ...]:
          *_enqueue_default_entries(),
          *_smart_shuffle_entries(per_queue=False),
          *_autoplay_entries(mass, None, per_queue=False),
@@ -1404,9 +1460,9 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..1993c953dd8bedd7d9d0dd11e42e9efd
          *_crossfade_entries(mass, per_queue=False),
          _volume_normalization_entry(per_queue=False),
          _pause_timeout_entry(),
-@@ -403,6 +415,44 @@ def _autoplay_entries(
+@@ -403,6 +420,58 @@ def _autoplay_entries(
      return entries
- 
+
  
 +def _autoplay_source_filter_entries() -> list[ConfigEntry]:
 +    """Opt-in source rules for named queue owners."""
@@ -1436,13 +1492,27 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..1993c953dd8bedd7d9d0dd11e42e9efd
 +            )
 +        ],
 +        ConfigEntry(
-+            key=CONF_AUTOPLAY_SEASON_INTERVAL,
-+            type=ConfigEntryType.INTEGER,
-+            default_value=DEFAULT_SEASON_INTERVAL,
-+            range=(2, 25),
++            key=CONF_AUTOPLAY_SEASON_DYNAMIC,
++            type=ConfigEntryType.BOOLEAN,
++            default_value=False,
 +            depends_on=CONF_AUTOPLAY_FILTERS_ENABLED,
 +            category=CATEGORY_AUTOPLAY,
 +        ),
++        *[
++            ConfigEntry(
++                key=key,
++                type=ConfigEntryType.INTEGER,
++                default_value=default,
++                range=(2, 25),
++                depends_on=CONF_AUTOPLAY_FILTERS_ENABLED,
++                category=CATEGORY_AUTOPLAY,
++            )
++            for key, default in (
++                (CONF_AUTOPLAY_SEASON_INTERVAL, DEFAULT_SEASON_INTERVAL),
++                (CONF_AUTOPLAY_SEASON_INTERVAL_START, DEFAULT_SEASON_INTERVAL_START),
++                (CONF_AUTOPLAY_SEASON_INTERVAL_END, DEFAULT_SEASON_INTERVAL_END),
++            )
++        ],
 +    ]
 +
 +
@@ -4649,10 +4719,10 @@ index e6bdbe0af58a6daf34692cfe165b6023297445d1..dd125d6d6cf9a9762271401731b34ff2
 +                            task_id=f"verify_alexa_flow_restart_{queue_id}_{candidate}",
 +                        )
 diff --git a/music_assistant/controllers/player_queues/strings.json b/music_assistant/controllers/player_queues/strings.json
-index a48b7b7f29944b85755142354c4c3189a0f493ac..822b4dbb3bd33e02ca9b3c02578135c9325634e1 100644
+index a48b7b7f29944b85755142354c4c3189a0f493ac..7b218f0f20cb0aabe7e45fa7b2edc025fd305b56 100644
 --- a/music_assistant/controllers/player_queues/strings.json
 +++ b/music_assistant/controllers/player_queues/strings.json
-@@ -32,6 +32,47 @@
+@@ -32,6 +32,59 @@
        "label": "Autoplay playlist",
        "description": "The playlist Autoplay pulls tracks from to keep the music going."
      },
@@ -4683,19 +4753,31 @@ index a48b7b7f29944b85755142354c4c3189a0f493ac..822b4dbb3bd33e02ca9b3c02578135c9
 +    },
 +    "autoplay_season_start": {
 +      "label": "Season first day",
-+      "description": "Annually repeating first day, inclusive (MM-DD)."
++      "description": "Choose the first day of the season. It repeats every year."
 +    },
 +    "autoplay_season_end": {
 +      "label": "Season last day",
-+      "description": "Annually repeating last day, inclusive (MM-DD). Use an earlier date for a season spanning New Year."
++      "description": "Choose the last day to include each year. An earlier date spans New Year."
 +    },
 +    "autoplay_season_timezone": {
 +      "label": "Season timezone",
 +      "description": "Timezone used for date boundaries, for example Europe/London."
 +    },
++    "autoplay_season_dynamic": {
++      "label": "Dynamic seasonal frequency",
++      "description": "Gradually play seasonal tracks more often by shortening the interval each day. Turn off to use your fixed interval."
++    },
 +    "autoplay_season_interval": {
 +      "label": "One seasonal track every N tracks",
 +      "description": "Seasonal tracks are mixed in only when enough regular tracks are available."
++    },
++    "autoplay_season_interval_start": {
++      "label": "Start of season: one seasonal track every N tracks",
++      "description": "A higher number means fewer seasonal tracks. This must be higher than the end interval."
++    },
++    "autoplay_season_interval_end": {
++      "label": "End of season: one seasonal track every N tracks",
++      "description": "The shortest interval, used on the last day. Seasonal tracks still require enough regular tracks."
 +    },
      "crossfade_enabled": {
        "label": "Enable crossfade by default",
@@ -7575,7 +7657,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..ced88dd8768788a9d4304ac071c3a3e8
 +                await runner.cleanup()
 +        LOGGER.info("Plex remote control server stopped")
 diff --git a/music_assistant/translations/en.json b/music_assistant/translations/en.json
-index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..5459bfaa789157502830ec24f697006505150580 100644
+index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..bcecb0d941651c86e876b2b776793713c97d3bc2 100644
 --- a/music_assistant/translations/en.json
 +++ b/music_assistant/translations/en.json
 @@ -957,6 +957,14 @@
@@ -7593,15 +7675,21 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..5459bfaa789157502830ec24f6970065
    "core.player_queues.config_entries.autoplay_mode.description": "Autoplay keeps the music going: when your queue runs out, Music Assistant automatically adds more tracks so playback never stops. Choose here which tracks it adds; turn Autoplay on or off from the player controls.\n\nNOTE: Autoplay is always active when you're playing a dynamic playlist.",
    "core.player_queues.config_entries.autoplay_mode.disabled_reasons.similar": "No music source or metadata source that can supply similar tracks is currently available.",
    "core.player_queues.config_entries.autoplay_mode.disabled_reasons.similar_artists": "No music source that can supply similar artists is currently available.",
-@@ -971,6 +979,17 @@
+@@ -971,6 +979,23 @@
    "core.player_queues.config_entries.autoplay_mode.options.similar_artists": "Similar artists",
    "core.player_queues.config_entries.autoplay_playlist.description": "The playlist Autoplay pulls tracks from to keep the music going.",
    "core.player_queues.config_entries.autoplay_playlist.label": "Autoplay playlist",
-+  "core.player_queues.config_entries.autoplay_season_end.description": "Annually repeating last day, inclusive (MM-DD). Use an earlier date for a season spanning New Year.",
++  "core.player_queues.config_entries.autoplay_season_dynamic.description": "Gradually play seasonal tracks more often by shortening the interval each day. Turn off to use your fixed interval.",
++  "core.player_queues.config_entries.autoplay_season_dynamic.label": "Dynamic seasonal frequency",
++  "core.player_queues.config_entries.autoplay_season_end.description": "Choose the last day to include each year. An earlier date spans New Year.",
 +  "core.player_queues.config_entries.autoplay_season_end.label": "Season last day",
 +  "core.player_queues.config_entries.autoplay_season_interval.description": "Seasonal tracks are mixed in only when enough regular tracks are available.",
 +  "core.player_queues.config_entries.autoplay_season_interval.label": "One seasonal track every N tracks",
-+  "core.player_queues.config_entries.autoplay_season_start.description": "Annually repeating first day, inclusive (MM-DD).",
++  "core.player_queues.config_entries.autoplay_season_interval_end.description": "The shortest interval, used on the last day. Seasonal tracks still require enough regular tracks.",
++  "core.player_queues.config_entries.autoplay_season_interval_end.label": "End of season: one seasonal track every N tracks",
++  "core.player_queues.config_entries.autoplay_season_interval_start.description": "A higher number means fewer seasonal tracks. This must be higher than the end interval.",
++  "core.player_queues.config_entries.autoplay_season_interval_start.label": "Start of season: one seasonal track every N tracks",
++  "core.player_queues.config_entries.autoplay_season_start.description": "Choose the first day of the season. It repeats every year.",
 +  "core.player_queues.config_entries.autoplay_season_start.label": "Season first day",
 +  "core.player_queues.config_entries.autoplay_season_timezone.description": "Timezone used for date boundaries, for example Europe/London.",
 +  "core.player_queues.config_entries.autoplay_season_timezone.label": "Season timezone",
@@ -7611,7 +7699,7 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..5459bfaa789157502830ec24f6970065
    "core.player_queues.config_entries.crossfade_duration.description": "How long the standard crossfade overlaps the end of one track with the start of the next.",
    "core.player_queues.config_entries.crossfade_duration.label": "Standard crossfade duration (seconds)",
    "core.player_queues.config_entries.crossfade_enabled.description": "Each queue's player controls can still turn it on or off individually. A player whose playback method can not crossfade plays without it.",
-@@ -2472,6 +2491,10 @@
+@@ -2472,6 +2497,10 @@
    "provider.plex.config_entries.plex_favorite_threshold.label": "Minimum Plex rating to import as favorite",
    "provider.plex.config_entries.plex_like_rating.description": "When you like a track or album in Music Assistant, set this rating value in Plex (0.0 = unrated, 10.0 = 5 stars).",
    "provider.plex.config_entries.plex_like_rating.label": "Plex rating when liking in Music Assistant",
@@ -7622,7 +7710,7 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..5459bfaa789157502830ec24f6970065
    "provider.plex.config_entries.plex_unlike_rating.description": "When you unlike a track or album in Music Assistant, set this rating value in Plex (0.0 = unrated/clear rating, 10.0 = 5 stars).",
    "provider.plex.config_entries.plex_unlike_rating.label": "Plex rating when unliking in Music Assistant",
    "provider.plex.config_entries.stream_quality.description": "Audio quality to request from Plex. Original streams the source file directly. Lower bitrates ask Plex Media Server to transcode before sending audio to Music Assistant.",
-@@ -2484,19 +2507,30 @@
+@@ -2484,19 +2513,30 @@
    "provider.plex.config_entries.sync_on_library_change.description": "Start a sync as soon as Plex finishes scanning new or changed music into this library, instead of waiting for the next scheduled sync.",
    "provider.plex.config_entries.sync_on_library_change.label": "Sync when the Plex library changes",
    "provider.plex.errors.cannot_connect": "Could not connect to the Plex server. Check the address and port, and that SSL (HTTPS) matches the secure connections setting of your Plex server. With SSL (HTTPS) on and an IP address as the server address, also turn off Verify certificate.",

@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..282534fcb7d4b939d65977b39e7b22bc9868d9c0 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..d9229cce2d98d13cae3919db2760c861508fc107 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..282534fcb7d4b939d65977b39e7b22bc
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters1"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -272,17 +272,17 @@ index 453bceeee1757cb0cff68868fcb61ad838be8006..b9d73fe8016e78635b1a64b024b50164
  import NowPlayingSourceBadge from "./NowPlayingSourceBadge.vue";
  import PlayerFullscreen from "./PlayerFullscreen.vue";
 +import PlaybackLibraryLabel from "./PlaybackLibraryLabel.vue";
- 
+
  const marqueeSync = new MarqueeTextSync();
- 
+
 diff --git a/src/plugins/api/index.ts b/src/plugins/api/index.ts
 index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf0e47532d 100644
 --- a/src/plugins/api/index.ts
 +++ b/src/plugins/api/index.ts
 @@ -2351,6 +2351,16 @@ export class MusicAssistantApi {
- 
+
    // PlayerQueue related functions/commands
- 
+
 +  public async getPlaybackProfile(
 +    queue_id: string,
 +  ): Promise<import("@/composables/playbackLibrary").PlaybackProfile> {
@@ -296,11 +296,70 @@ index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf
    public async getPlayerQueues(): Promise<PlayerQueue[]> {
      // Get all registered PlayerQueues
      return this.sendCommand("player_queues/all");
+diff --git a/src/views/settings/ConfigEntryField.vue b/src/views/settings/ConfigEntryField.vue
+index dc1dcef8b6688f493f235993a4fb70c495edf57a..f272f681bc6b44174e55239cea4147e26d446721 100644
+--- a/src/views/settings/ConfigEntryField.vue
++++ b/src/views/settings/ConfigEntryField.vue
+@@ -194,6 +194,15 @@
+       @blur="validation.touch"
+     />
+
++    <SeasonDateField
++      v-else-if="isSeasonDate"
++      :label="displayLabel"
++      :value="confEntry.value"
++      :disabled="isFieldDisabled"
++      @update:value="onUpdateValue($event)"
++      @clear="onClear"
++    />
++
+     <TextField
+       v-else
+       type="text"
+@@ -245,6 +254,7 @@ import IconField from "./fields/IconField.vue";
+ import LabelField from "./fields/LabelField.vue";
+ import PairingCodeField from "./fields/PairingCodeField.vue";
+ import RadioGroupField from "./fields/RadioGroupField.vue";
++import SeasonDateField from "./fields/SeasonDateField.vue";
+ import SelectField from "./fields/SelectField.vue";
+ import SliderField from "./fields/SliderField.vue";
+ import StringListField from "./fields/StringListField.vue";
+@@ -288,6 +298,12 @@ const kind = computed(() =>
+   configFieldKind(props.confEntry, props.providerDomain),
+ );
+
++const isSeasonDate = computed(() =>
++  /^(?:core\/player_queues\/)?autoplay_profile:[^:]+:autoplay_season_(start|end)$/.test(
++    props.confEntry.key,
++  ),
++);
++
+ const noOtherChoice = computed(() => hasNoOtherChoice(props.confEntry));
+
+ const isFieldDisabled = computed(
 diff --git a/src/views/settings/EditConfig.vue b/src/views/settings/EditConfig.vue
-index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b89b1eb2a 100644
+index 030349c3296c15557f1ad57e56cff040840e8acc..f66b8cd0b467eb557a4f6bd0ec0977251f4c41aa 100644
 --- a/src/views/settings/EditConfig.vue
 +++ b/src/views/settings/EditConfig.vue
-@@ -273,6 +273,27 @@ const oldValuesInitialized = ref(false);
+@@ -50,7 +50,7 @@
+           <ConfigEntryRow
+             v-for="conf_entry of entriesForCategory(panel)"
+             :key="conf_entry.key"
+-            :conf-entry="conf_entry"
++            :conf-entry="displayEntry(conf_entry)"
+             :show-password-values="showPasswordValues"
+             :disabled="isRowDisabled(conf_entry)"
+             :provider-domain="providerDomain"
+@@ -97,7 +97,7 @@
+           <ConfigEntryRow
+             v-for="conf_entry of entriesForCategory(panel)"
+             :key="conf_entry.key"
+-            :conf-entry="conf_entry"
++            :conf-entry="displayEntry(conf_entry)"
+             :show-password-values="showPasswordValues"
+             :disabled="isRowDisabled(conf_entry)"
+             :provider-domain="providerDomain"
+@@ -273,6 +273,52 @@ const oldValuesInitialized = ref(false);
  // entries reset to their default and not edited since: a save unsets their stored value
  const resetKeys = ref(new Set<string>());
 
@@ -317,6 +376,31 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
 +  const owner = profileOwner(entry);
 +  return owner !== undefined && owner !== editingUser.value;
 +};
++const seasonFields = computed(() => {
++  const fields = new Map<string, ConfigEntryUI>();
++  for (const entry of entries.value ?? []) {
++    if (profileOwner(entry) && !otherProfile(entry)) {
++      fields.set(entry.key.slice(entry.key.lastIndexOf(":") + 1), entry);
++    }
++  }
++  return {
++    dynamic: fields.get("autoplay_season_dynamic")?.value === true,
++    fixed: fields.get("autoplay_season_interval"),
++    start: fields.get("autoplay_season_interval_start"),
++    end: fields.get("autoplay_season_interval_end"),
++  };
++});
++
++// Bound the two sliders against each other without changing the stored defaults.
++const displayEntry = (entry: ConfigEntryUI): ConfigEntryUI => {
++  const { start, end } = seasonFields.value;
++  if (!start || !end || (entry !== start && entry !== end)) return entry;
++  const min = entry === start ? Number(end.value) + 1 : 2;
++  const max = entry === end ? Number(start.value) - 1 : 25;
++  return min === max
++    ? { ...entry, read_only: true }
++    : { ...entry, range: [min, max] };
++};
 +const profileDirty = computed(() =>
 +  entries.value?.some(
 +    (entry) =>
@@ -328,7 +412,7 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
  // props
  const props = withDefaults(defineProps<Props>(), {
    outputProtocols: undefined,
-@@ -399,7 +420,8 @@ const requiredValuesPresent = computed(() =>
+@@ -399,7 +445,8 @@ const requiredValuesPresent = computed(() =>
    entries.value
      ? allRequiredValuesPresent(
          entries.value,
@@ -338,7 +422,7 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
        )
      : false,
  );
-@@ -435,6 +457,7 @@ const snapshot = function (value: ConfigValueType): ConfigValueType {
+@@ -435,6 +482,7 @@ const snapshot = function (value: ConfigValueType): ConfigValueType {
   * change it.
   */
  const isEdited = function (entry: ConfigEntryUI): boolean {
@@ -346,15 +430,20 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
    // Skip non-value entry types
    if (VALUELESS_ENTRY_TYPES.includes(entry.type) || isInjected(entry)) {
      return false;
-@@ -495,6 +518,7 @@ const action = async function (action: string, immediateApply: boolean) {
+@@ -495,6 +543,12 @@ const action = async function (action: string, immediateApply: boolean) {
  };
 
  const onValueUpdate = function (entry: ConfigEntryUI, value: ConfigValueType) {
 +  if (isAutoplaySelector(entry) && profileDirty.value) return;
++  if (entry === seasonFields.value.start || entry === seasonFields.value.end) {
++    const { range, read_only } = displayEntry(entry);
++    if (read_only || typeof value !== "number" || !range) return;
++    value = Math.max(range[0], Math.min(value, range[1]));
++  }
    entry.value = value;
    resetKeys.value.delete(entry.key);
    // If immediate_apply is set, emit the value change immediately
-@@ -535,7 +559,7 @@ const resetToDefaults = function () {
+@@ -535,7 +589,7 @@ const resetToDefaults = function () {
    for (const entry of entries.value) {
      // a hidden entry carries state the user never sees, such as housekeeping the
      // server keeps in the config, so a reset leaves it as it is
@@ -363,7 +452,7 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
      entry.value = entry.default_value;
      if (unsetsOnReset(entry)) resetKeys.value.add(entry.key);
    }
-@@ -668,11 +692,12 @@ const isDisabled = function (entry: ConfigEntryUI) {
+@@ -668,11 +722,15 @@ const isDisabled = function (entry: ConfigEntryUI) {
 
  // the form-wide disabled state is handed to every field
  const isRowDisabled = function (entry: ConfigEntryUI) {
@@ -374,10 +463,13 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
  const isVisible = function (entry: ConfigEntryUI) {
 -  if (entry.hidden) return false;
 +  if (entry.hidden || otherProfile(entry)) return false;
++  const { dynamic, fixed, start, end } = seasonFields.value;
++  if (entry === fixed) return !dynamic;
++  if (entry === start || entry === end) return dynamic;
    // an unmet dependency can only be expressed by hiding these types
    return !(
      NON_INTERACTIVE_ENTRY_TYPES.includes(entry.type) && isDisabled(entry)
-@@ -750,6 +775,15 @@ const getCurrentValues = function () {
+@@ -750,6 +808,15 @@ const getCurrentValues = function () {
   */
  const getSaveValues = function () {
    const values = getCurrentValues();
@@ -393,6 +485,125 @@ index 030349c3296c15557f1ad57e56cff040840e8acc..e62d29f1cee573cb9e5a4f2ad2f4756b
    for (const key of resetKeys.value) {
      if (key in values) values[key] = null;
    }
+diff --git a/src/views/settings/fields/SeasonDateField.vue b/src/views/settings/fields/SeasonDateField.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b6ec1dc1b025857f822a4c93cd2f2b934442315
+--- /dev/null
++++ b/src/views/settings/fields/SeasonDateField.vue
+@@ -0,0 +1,113 @@
++<template>
++  <LabeledField :label="label" :input-id="inputId" :error-id="`${inputId}-error`">
++    <div class="flex items-center gap-1">
++      <Popover :open="open" @update:open="setOpen">
++        <PopoverTrigger as-child>
++          <Button
++            :id="inputId"
++            type="button"
++            variant="outline"
++            class="min-w-0 flex-1 justify-start"
++            :disabled="disabled"
++            :aria-label="`${label}: ${display}`"
++          >
++            <CalendarDays aria-hidden="true" />
++            {{ display }}
++          </Button>
++        </PopoverTrigger>
++        <PopoverContent
++          align="start"
++          :aria-label="label"
++          class="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto p-2"
++        >
++          <select
++            v-model="month"
++            :aria-label="label"
++            class="bg-popover mb-2 h-10 w-full rounded-md border px-3 text-base"
++          >
++            <option v-for="(name, index) in months" :key="index" :value="index + 1">
++              {{ name }}
++            </option>
++          </select>
++          <div class="grid grid-cols-7 gap-0.5">
++            <Button
++              v-for="day in daysInMonth(month)"
++              :key="day"
++              type="button"
++              class="h-10 px-0"
++              :variant="value === encode(month, day) ? 'default' : 'ghost'"
++              :aria-pressed="value === encode(month, day)"
++              :aria-label="formatDay(month, day)"
++              @click="choose(day)"
++            >
++              {{ day }}
++            </Button>
++          </div>
++        </PopoverContent>
++      </Popover>
++      <Button
++        v-if="value && !disabled"
++        type="button"
++        variant="ghost"
++        size="icon"
++        :aria-label="$t('settings.clear_value', [label])"
++        @click="emit('clear')"
++      >
++        <X />
++      </Button>
++    </div>
++  </LabeledField>
++</template>
++
++<script setup lang="ts">
++import { Button } from "@/components/ui/button";
++import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
++import type { ConfigValueType } from "@/plugins/api/interfaces";
++import { $t } from "@/plugins/i18n";
++import { CalendarDays, X } from "@lucide/vue";
++import { computed, ref, useId } from "vue";
++import LabeledField from "./LabeledField.vue";
++
++const props = defineProps<{ label: string; value?: ConfigValueType; disabled: boolean }>();
++const emit = defineEmits<{ "update:value": [value: string]; clear: [] }>();
++const inputId = useId();
++const open = ref(false);
++const month = ref(1);
++
++// Recurring dates have no weekdays or year. Use a leap year for the month
++// lengths and never convert the stored month/day through a timezone.
++const daysInMonth = (m: number) => new Date(2000, m, 0).getDate();
++const monthFormat = new Intl.DateTimeFormat(undefined, {
++  calendar: "gregory",
++  month: "long",
++});
++const dayFormat = new Intl.DateTimeFormat(undefined, {
++  calendar: "gregory",
++  month: "long",
++  day: "numeric",
++});
++const months = Array.from({ length: 12 }, (_, i) =>
++  monthFormat.format(new Date(2000, i, 1)),
++);
++const formatDay = (m: number, d: number) =>
++  dayFormat.format(new Date(2000, m - 1, d));
++const pad = (n: number) => String(n).padStart(2, "0");
++const encode = (m: number, d: number) => `${pad(m)}-${pad(d)}`;
++const selected = computed(() => {
++  const raw = props.value;
++  if (typeof raw !== "string" || !/^\d{2}-\d{2}$/.test(raw)) return;
++  const [m, d] = raw.split("-").map(Number);
++  if (m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(m)) return { m, d };
++});
++const display = computed(() =>
++  selected.value ? formatDay(selected.value.m, selected.value.d) : String(props.value || "—"),
++);
++function setOpen(show: boolean) {
++  if (show) month.value = selected.value?.m ?? new Date().getMonth() + 1;
++  open.value = show && !props.disabled;
++}
++function choose(day: number) {
++  if (!props.disabled) emit("update:value", encode(month.value, day));
++  open.value = false;
++}
++</script>
 diff --git a/tests/composables/playbackLibrary.test.ts b/tests/composables/playbackLibrary.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6b9ee613cc51579ea1ebdaf607ce4a5d05f2c17
@@ -1152,33 +1363,41 @@ index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6
 +    ConnectionState: { INITIALIZED: "initialized" },
 +  };
  });
- 
+
  vi.mock("@/composables/useServerTime", () => ({
 @@ -369,7 +376,8 @@ describe("PlayerTrackDetails without a track", () => {
      const details = mountDetails(false);
- 
+
      expect(details.get(".v-list-item-title").text()).toBe("Kitchen");
 -    expect(details.get(".v-list-item-subtitle").text()).toBe("nothing_playing");
 +    expect(details.get(".player-track-subtitle-line").text()).toBe("nothing_playing");
 +    expect(details.get(".playback-library-label").text()).toBe("Library: None");
    });
- 
+
    it("names the player and says playback finished when the queue played through", () => {
 @@ -377,7 +385,8 @@ describe("PlayerTrackDetails without a track", () => {
      const details = mountDetails(true);
- 
+
      expect(details.get(".v-list-item-title").text()).toBe("Kitchen");
 -    expect(details.get(".v-list-item-subtitle").text()).toBe("queue_ended");
 +    expect(details.get(".player-track-subtitle-line").text()).toBe("queue_ended");
 +    expect(details.get(".playback-library-label").text()).toBe("Library: Unknown");
    });
  });
- 
+
 diff --git a/tests/views/EditConfig.test.ts b/tests/views/EditConfig.test.ts
-index 0bf12e9e2ae3161f1d69e888137603263bd73dd7..9c513d5a7bb13e54e3917333cbca6f89bdcf45ec 100644
+index 0bf12e9e2ae3161f1d69e888137603263bd73dd7..989eb2f77b87ac86ea3ad5e6d239c0042214286d 100644
 --- a/tests/views/EditConfig.test.ts
 +++ b/tests/views/EditConfig.test.ts
-@@ -103,6 +103,50 @@ describe("EditConfig", () => {
+@@ -14,6 +14,7 @@ import {
+   type ConfigValueType,
+ } from "@/plugins/api/interfaces";
+ import EditConfig from "@/views/settings/EditConfig.vue";
++import ConfigEntryField from "@/views/settings/ConfigEntryField.vue";
+
+ const { apiMock, routerMock, setUserPreference, storeMock } = vi.hoisted(
+   () => ({
+@@ -103,6 +104,115 @@ describe("EditConfig", () => {
      expect(renderedKeys(wrapper)).toEqual(["enable_feature", "feature_status"]);
    });
 
@@ -1225,6 +1444,71 @@ index 0bf12e9e2ae3161f1d69e888137603263bd73dd7..9c513d5a7bb13e54e3917333cbca6f89
 +      expect(renderedKeys(wrapper)).toEqual([selector, second]);
 +    },
 +  );
++
++  it.each(["", "core/player_queues/"])(
++    "switches seasonal sliders for just the editing user with prefix '%s'",
++    async (prefix) => {
++      const selector = `${prefix}autoplay_edit_user`;
++      const key = `${prefix}autoplay_profile:a:autoplay_season_`;
++      const fixed = `${key}interval`;
++      const start = `${fixed}_start`;
++      const end = `${fixed}_end`;
++      const dynamic = `${key}dynamic`;
++      const slider = (key: string, value: number) =>
++        entry({ key, type: ConfigEntryType.INTEGER, range: [2, 25], value });
++      const wrapper = mountEntries([
++        entry({ key: selector, type: ConfigEntryType.STRING, value: "a" }),
++        entry({ key: dynamic, type: ConfigEntryType.BOOLEAN, value: false }),
++        slider(fixed, 7), slider(start, 12), slider(end, 3),
++        slider(`${prefix}autoplay_profile:b:autoplay_season_interval_start`, 22),
++      ]);
++      const rows = () => wrapper.findAllComponents({ name: "ConfigEntryRow" });
++      expect(renderedKeys(wrapper)).toEqual([selector, dynamic, fixed]);
++      rows()[1].vm.$emit("update:value", true);
++      await nextTick();
++      expect(renderedKeys(wrapper)).toEqual([selector, dynamic, start, end]);
++      const field = (index: number) => rows()[index].props("confEntry") as ConfigEntry;
++      expect(field(2).range).toEqual([4, 25]);
++      rows()[2].vm.$emit("update:value", 9);
++      await nextTick();
++      expect(field(3).range).toEqual([2, 8]);
++      await wrapper.vm.submit();
++      expect(wrapper.emitted("submit")?.[0]?.[0]).toEqual({ [dynamic]: true, [start]: 9 });
++      rows()[1].vm.$emit("update:value", false);
++      await nextTick();
++      expect(renderedKeys(wrapper)).toEqual([selector, dynamic, fixed]);
++      expect(field(2).value).toBe(7);
++    },
++  );
++
++  it.each([
++    "autoplay_profile:a:autoplay_season_start",
++    "core/player_queues/autoplay_profile:b:autoplay_season_end",
++  ])("opens the saved month and emits a recurring leap day for %s", async (key) => {
++    const wrapper = mount(ConfigEntryField, {
++      attachTo: document.body,
++      props: {
++        confEntry: entry({ key, type: ConfigEntryType.STRING, value: "11-05" }),
++        showPasswordValues: false,
++      },
++    });
++    await wrapper.get("button").trigger("click");
++    await flushPromises();
++    const month = document.querySelector<HTMLSelectElement>("[data-slot=popover-content] select")!;
++    expect(month.value).toBe("11");
++    expect(document.querySelector("button[aria-pressed=true]")?.textContent?.trim()).toBe("5");
++    month.value = "2";
++    month.dispatchEvent(new Event("change", { bubbles: true }));
++    await nextTick();
++    expect(wrapper.emitted("update:value")).toBeUndefined();
++    const days = document.querySelectorAll<HTMLButtonElement>("[data-slot=popover-content] button[aria-pressed]");
++    expect(days).toHaveLength(29);
++    days[28].click();
++    await flushPromises();
++    expect(wrapper.emitted("update:value")).toEqual([["02-29"]]);
++    await wrapper.findAll("button")[1].trigger("click");
++    expect(wrapper.emitted("update:value")).toEqual([["02-29"], [null]]);
++  });
 +
    it("fills in the entry a field points at and offers the value under its name", async () => {
      const wrapper = mountEntries([
