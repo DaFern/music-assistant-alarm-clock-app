@@ -1,7 +1,15 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "ba8246b051b024af11e5e3964a4a63dacc290adb",
+  "server": "317ba709abe889c63a506203d628792bac556787",
   "files": {
+    "music_assistant/controllers/config/autoplay.py": {
+      "before": null,
+      "after": "ce69cc67664466f75ee30ae4af15c0082613d278ccb1d3bb9bf3d0e5939ba290"
+    },
+    "music_assistant/controllers/config/core.py": {
+      "before": "5986a5093c566ede733f583a6ca606b4c0a4684eb1ba9b0de4ae92baac92c3c6",
+      "after": "0f8e412bce6ffb8d52bbae998954579426b9d1067546b5b803a0f73b5a156267"
+    },
     "music_assistant/controllers/player_queues/alexa_recovery_timeline.py": {
       "before": null,
       "after": "f4c8f750d750077f93a40330d5b141dd0e0c0f2aee6a4b64dba8d704e6e96eed"
@@ -76,7 +84,7 @@
     },
     "music_assistant/controllers/player_queues/strings.json": {
       "before": "39a58cbd7f294c74a8193db3e30f43199da75f3ef397a01ce6909289fca2d13f",
-      "after": "83b1e2647f99fd4334cc891a1046ae56fb9147d228cbfc915bbd01f5da52878c"
+      "after": "23fcc63e51674f9fb8994e9fac095f3f68ddaa07551a220ff37256ab94e36887"
     },
     "music_assistant/controllers/players/announcements.py": {
       "before": "c924a2fefc95b6c63d25ecc4db676e2aeec87edd1a4d46df5a285eeb0cf7b241",
@@ -180,11 +188,11 @@
     },
     "music_assistant/translations/en.json": {
       "before": "7e0a0f4e8fadffe5da2ebd27e81a2dde2b61d7fda93b8e27d145d183c896d4f3",
-      "after": "f217b486eefbf26fd220ae39933a4353bb998e961f288572d32f7a4e4cf431df"
+      "after": "24aee13d35fac36d76eec9ec4b9dff0f7fae19556b6c39401cc971c2c351cc87"
     }
   },
   "plex_cases_sha256": "8782eba34abff47c4dca2331e7cf14afd7ded43e945c0a91612e8bf4f66da95c",
-  "patch_sha256": "df93ac95c1a5dd3f314f2d2329f580dd875d09b4c50def857329996506981f76",
+  "patch_sha256": "16d84ba56db4f6f97152071f8ada2fe004ad543cf4e5d803caaabd8505fa6345",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

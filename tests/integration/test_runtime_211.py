@@ -1,5 +1,6 @@
 """Exercise the installed 2.11 overlay, with no device or provider I/O."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace as NS
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -7,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from music_assistant_models.enums import MediaType, PlaybackState
 from music_assistant_models.errors import LoginFailed, MediaNotFoundError, ResourceTemporarilyUnavailable
 
+from music_assistant.controllers.config.autoplay import autoplay_storage_values
+from music_assistant.controllers.player_queues.autoplay_filters import SourceFilters
 from music_assistant.controllers.player_queues.controller import PlayerQueuesController, _AlarmLoadFailure
 from music_assistant.controllers.streams.source_selection import SourceSelection
 from music_assistant.providers.alexa import AlexaPlayer
@@ -15,6 +18,21 @@ from music_assistant.providers.alexa.flow_state import reconcile_missing_flow
 
 
 class RuntimeTests(IsolatedAsyncioTestCase):
+    def test_picker_values_filter_only_the_selected_owner_after_a_source_rename(self):
+        settings = autoplay_storage_values({
+            "autoplay_filters_enabled": True, "autoplay_filter_users": ["alpha", "beta"],
+            "autoplay_excluded_sources": ["p1"], "autoplay_seasonal_sources": ["p1", "p2"],
+            "autoplay_season_start": "11-05", "autoplay_season_end": "12-30",
+            "autoplay_season_timezone": "UTC", "autoplay_season_interval": 4,
+        })
+        names = {"p1": "New name", "p2": "Holiday, music"}
+        now = datetime(2026, 12, 1, tzinfo=UTC)
+        owner = SourceFilters.from_settings(settings, "beta", names, now)
+        self.assertEqual(owner.kind(["p1"]), "excluded")
+        self.assertEqual(owner.kind(["p2"]), "seasonal")
+        self.assertEqual(owner.interval, 4)
+        self.assertEqual(SourceFilters.from_settings(settings, "other", names, now), SourceFilters())
+
     async def test_idle_alarm_load_failure_precedes_volume_and_playback(self):
         controller = MagicMock()
         data = NS(queue=NS(ended=False), session_id="alarm-session")

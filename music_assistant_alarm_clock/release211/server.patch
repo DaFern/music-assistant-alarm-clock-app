@@ -1,3 +1,150 @@
+diff --git a/music_assistant/controllers/config/autoplay.py b/music_assistant/controllers/config/autoplay.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..abebb2a1a2b45f92604f7e4c4a03d42252e22e1d
+--- /dev/null
++++ b/music_assistant/controllers/config/autoplay.py
+@@ -0,0 +1,109 @@
++"""Adapt the global Autoplay filter settings to multi-select fields at the API boundary."""
++
++from __future__ import annotations
++
++from collections import Counter
++from typing import TYPE_CHECKING
++
++from music_assistant_models.auth import Scope
++from music_assistant_models.config_entries import ConfigValueOption
++from music_assistant_models.enums import ProviderType
++from music_assistant_models.errors import InvalidDataError
++
++from music_assistant.controllers.player_queues.autoplay_filters import (
++    CONF_AUTOPLAY_EXCLUDED_SOURCES,
++    CONF_AUTOPLAY_FILTER_USERS,
++    CONF_AUTOPLAY_SEASONAL_SOURCES,
++)
++
++if TYPE_CHECKING:
++    from collections.abc import Iterable
++
++    from music_assistant_models.config_entries import ConfigEntry, ConfigValueType
++
++    from music_assistant import MusicAssistant
++
++_SOURCE_KEYS = (CONF_AUTOPLAY_EXCLUDED_SOURCES, CONF_AUTOPLAY_SEASONAL_SOURCES)
++
++
++async def autoplay_choices(mass: MusicAssistant) -> dict[str, dict[str, str]]:
++    """List account and music source choices only for authorized settings editors."""
++    from music_assistant.controllers.webserver.helpers.auth_middleware import (  # noqa: PLC0415
++        get_current_user,
++        has_scope,
++    )
++
++    caller = get_current_user()
++    if caller and not has_scope(caller, Scope.CONFIG_CORE_WRITE):
++        return {}
++    choices: dict[str, dict[str, str]] = {}
++    if not caller or has_scope(caller, Scope.USERS_READ):
++        choices[CONF_AUTOPLAY_FILTER_USERS] = {
++            user.username: (
++                f"{user.display_name} ({user.username})" if user.display_name else user.username
++            )
++            for user in await mass.webserver.auth.list_users()
++            if user.enabled and "," not in user.username
++        }
++    if not caller or has_scope(caller, Scope.CONFIG_PROVIDERS_READ):
++        sources = await mass.config.get_provider_configs(provider_type=ProviderType.MUSIC)
++        names = {
++            source.instance_id: source.name or source.default_name or source.instance_id
++            for source in sources
++            if source.enabled and "," not in source.instance_id
++        }
++        choices.update(dict.fromkeys(_SOURCE_KEYS, names))
++    return choices
++
++
++def populate_autoplay_pickers(
++    entries: Iterable[ConfigEntry], choices: dict[str, dict[str, str]]
++) -> None:
++    """Present stored usernames, instance IDs and legacy unique source names as selections."""
++    for entry in entries:
++        if entry.key not in choices:
++            continue
++        names = choices[entry.key]
++        counts = Counter(title.casefold() for title in names.values())
++        matches = {key.casefold(): key for key in names}
++        if entry.key in _SOURCE_KEYS:
++            for key, title in names.items():
++                if counts[title.casefold()] == 1:
++                    matches.setdefault(title.casefold(), key)
++        options = {
++            key: title if counts[title.casefold()] == 1 else f"{title} ({key})"
++            for key, title in sorted(names.items(), key=lambda item: item[1].casefold())
++        }
++        selected: list[str] = []
++        if isinstance(entry.value, str):
++            for token in entry.value.split(","):
++                if not (name := token.strip()):
++                    continue
++                value = matches.get(name.casefold(), name)
++                # Keep unresolved values selectable so they can be explicitly removed.
++                options.setdefault(value, f"Unmatched: {name}")
++                if value not in selected:
++                    selected.append(value)
++        entry.multi_value = True
++        entry.default_value = []
++        entry.value = selected
++        entry.options = [
++            ConfigValueOption(value, title=title, translation_key="dynamic")
++            for value, title in options.items()
++        ] or [ConfigValueOption("", translation_key="no_choices", disabled=True)]
++
++
++def autoplay_storage_values(values: dict[str, ConfigValueType]) -> dict[str, ConfigValueType]:
++    """Encode only submitted picker lists; keep existing text clients and resets compatible."""
++    result = values.copy()
++    for key in (CONF_AUTOPLAY_FILTER_USERS, *_SOURCE_KEYS):
++        value = values.get(key)
++        if not isinstance(value, list):
++            continue
++        tokens: list[str] = []
++        for item in value:
++            if not isinstance(item, str) or not item.strip() or "," in item:
++                raise InvalidDataError(f"Invalid selection for {key}")
++            tokens.append(item.strip())
++        result[key] = ", ".join(dict.fromkeys(tokens))
++    return result
+diff --git a/music_assistant/controllers/config/core.py b/music_assistant/controllers/config/core.py
+index 2ce876dd2a394dc0926588f692797070ca47a972..762e0779a1356916adba3032dd18d41fc3b289ea 100644
+--- a/music_assistant/controllers/config/core.py
++++ b/music_assistant/controllers/config/core.py
+@@ -21,2 +21,7 @@ from music_assistant.constants import (
+ )
++from music_assistant.controllers.config.autoplay import (
++    autoplay_choices,
++    autoplay_storage_values,
++    populate_autoplay_pickers,
++)
+ from music_assistant.controllers.config.constants import _ConfigValueT
+@@ -184,2 +189,14 @@ class CoreConfigMixin:
+     @api_command("config/core/save", required_scope=Scope.CONFIG_CORE_WRITE)
++    async def save_core_config_for_api(
++        self, domain: str, values: dict[str, ConfigValueType]
++    ) -> CoreConfig:
++        """Save settings and return the same picker values the form reads."""
++        if domain != CONF_PLAYER_QUEUES:
++            return await self.save_core_config(domain, values)
++        _reject_encrypted_values(values)
++        choices = await autoplay_choices(self.mass)
++        config = await self.save_core_config(domain, autoplay_storage_values(values))
++        populate_autoplay_pickers(config.values.values(), choices)
++        return config
++
+     async def save_core_config(
+@@ -318,2 +335,4 @@ class CoreConfigMixin:
+         playlist_options = await self.mass.config._library_playlist_options()
++        entries = list(entries)
++        populate_autoplay_pickers(entries, await autoplay_choices(self.mass))
+         for entry in entries:
 diff --git a/music_assistant/controllers/player_queues/alexa_recovery_timeline.py b/music_assistant/controllers/player_queues/alexa_recovery_timeline.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d90e37922e08e7ffe0cd4c07b4349d6a469910bf
@@ -4335,10 +4482,10 @@ index e6bdbe0af58a6daf34692cfe165b6023297445d1..dd125d6d6cf9a9762271401731b34ff2
 +                            task_id=f"verify_alexa_flow_restart_{queue_id}_{candidate}",
 +                        )
 diff --git a/music_assistant/controllers/player_queues/strings.json b/music_assistant/controllers/player_queues/strings.json
-index a48b7b7f29944b85755142354c4c3189a0f493ac..3f585f990e8c505ea0067e41c2d1c5ed424f5303 100644
+index a48b7b7f29944b85755142354c4c3189a0f493ac..c15c007a9746e5ddf27ba076973a6050c299f2b7 100644
 --- a/music_assistant/controllers/player_queues/strings.json
 +++ b/music_assistant/controllers/player_queues/strings.json
-@@ -32,6 +32,38 @@
+@@ -32,6 +32,47 @@
        "label": "Autoplay playlist",
        "description": "The playlist Autoplay pulls tracks from to keep the music going."
      },
@@ -4347,16 +4494,25 @@ index a48b7b7f29944b85755142354c4c3189a0f493ac..3f585f990e8c505ea0067e41c2d1c5ed
 +      "description": "Apply these rules only to music automatically added for selected users. Direct playback is unaffected."
 +    },
 +    "autoplay_filter_users": {
-+      "label": "Filter Autoplay for usernames",
-+      "description": "Comma-separated Music Assistant usernames, not display names. Leaving this blank applies no filters."
++      "label": "Filter Autoplay for users",
++      "description": "Choose the Music Assistant accounts these rules apply to. Leave empty to apply no filters.",
++      "options": {
++        "no_choices": "No users available"
++      }
 +    },
 +    "autoplay_excluded_sources": {
 +      "label": "Sources excluded from Autoplay",
-+      "description": "Comma-separated source instance IDs or unique names from Settings → Music sources. Exclusions take precedence over seasonal rules."
++      "description": "Choose music sources to exclude. Exclusions take precedence over seasonal rules.",
++      "options": {
++        "no_choices": "No music sources available"
++      }
 +    },
 +    "autoplay_seasonal_sources": {
 +      "label": "Seasonal Autoplay sources",
-+      "description": "Comma-separated source instance IDs or unique names. The entire source is used; no playlist is needed."
++      "description": "Choose music sources to mix in during the season. Each entire source is eligible; no playlist is needed.",
++      "options": {
++        "no_choices": "No music sources available"
++      }
 +    },
 +    "autoplay_season_start": {
 +      "label": "Season first day",
@@ -7252,23 +7408,25 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..ced88dd8768788a9d4304ac071c3a3e8
 +                await runner.cleanup()
 +        LOGGER.info("Plex remote control server stopped")
 diff --git a/music_assistant/translations/en.json b/music_assistant/translations/en.json
-index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..22ea09c6c1ab1614865d4a4aa81155d9d8d4caf3 100644
+index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..0a7f65a1f7954ba1294df7188bea559464b850ad 100644
 --- a/music_assistant/translations/en.json
 +++ b/music_assistant/translations/en.json
-@@ -957,6 +957,12 @@
+@@ -957,6 +957,14 @@
    "core.music.manifest.name": "Music",
    "core.player_queues.config_entries.autoplay_enabled.description": "Each queue's player controls can still turn it on or off individually.",
    "core.player_queues.config_entries.autoplay_enabled.label": "Enable Autoplay by default",
-+  "core.player_queues.config_entries.autoplay_excluded_sources.description": "Comma-separated source instance IDs or unique names from Settings → Music sources. Exclusions take precedence over seasonal rules.",
++  "core.player_queues.config_entries.autoplay_excluded_sources.description": "Choose music sources to exclude. Exclusions take precedence over seasonal rules.",
 +  "core.player_queues.config_entries.autoplay_excluded_sources.label": "Sources excluded from Autoplay",
-+  "core.player_queues.config_entries.autoplay_filter_users.description": "Comma-separated Music Assistant usernames, not display names. Leaving this blank applies no filters.",
-+  "core.player_queues.config_entries.autoplay_filter_users.label": "Filter Autoplay for usernames",
++  "core.player_queues.config_entries.autoplay_excluded_sources.options.no_choices": "No music sources available",
++  "core.player_queues.config_entries.autoplay_filter_users.description": "Choose the Music Assistant accounts these rules apply to. Leave empty to apply no filters.",
++  "core.player_queues.config_entries.autoplay_filter_users.label": "Filter Autoplay for users",
++  "core.player_queues.config_entries.autoplay_filter_users.options.no_choices": "No users available",
 +  "core.player_queues.config_entries.autoplay_filters_enabled.description": "Apply these rules only to music automatically added for selected users. Direct playback is unaffected.",
 +  "core.player_queues.config_entries.autoplay_filters_enabled.label": "Enable Autoplay source filters",
    "core.player_queues.config_entries.autoplay_mode.description": "Autoplay keeps the music going: when your queue runs out, Music Assistant automatically adds more tracks so playback never stops. Choose here which tracks it adds; turn Autoplay on or off from the player controls.\n\nNOTE: Autoplay is always active when you're playing a dynamic playlist.",
    "core.player_queues.config_entries.autoplay_mode.disabled_reasons.similar": "No music source or metadata source that can supply similar tracks is currently available.",
    "core.player_queues.config_entries.autoplay_mode.disabled_reasons.similar_artists": "No music source that can supply similar artists is currently available.",
-@@ -971,6 +977,16 @@
+@@ -971,6 +979,17 @@
    "core.player_queues.config_entries.autoplay_mode.options.similar_artists": "Similar artists",
    "core.player_queues.config_entries.autoplay_playlist.description": "The playlist Autoplay pulls tracks from to keep the music going.",
    "core.player_queues.config_entries.autoplay_playlist.label": "Autoplay playlist",
@@ -7280,12 +7438,13 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..22ea09c6c1ab1614865d4a4aa81155d9
 +  "core.player_queues.config_entries.autoplay_season_start.label": "Season first day",
 +  "core.player_queues.config_entries.autoplay_season_timezone.description": "Timezone used for date boundaries, for example Europe/London.",
 +  "core.player_queues.config_entries.autoplay_season_timezone.label": "Season timezone",
-+  "core.player_queues.config_entries.autoplay_seasonal_sources.description": "Comma-separated source instance IDs or unique names. The entire source is used; no playlist is needed.",
++  "core.player_queues.config_entries.autoplay_seasonal_sources.description": "Choose music sources to mix in during the season. Each entire source is eligible; no playlist is needed.",
 +  "core.player_queues.config_entries.autoplay_seasonal_sources.label": "Seasonal Autoplay sources",
++  "core.player_queues.config_entries.autoplay_seasonal_sources.options.no_choices": "No music sources available",
    "core.player_queues.config_entries.crossfade_duration.description": "How long the standard crossfade overlaps the end of one track with the start of the next.",
    "core.player_queues.config_entries.crossfade_duration.label": "Standard crossfade duration (seconds)",
    "core.player_queues.config_entries.crossfade_enabled.description": "Each queue's player controls can still turn it on or off individually. A player whose playback method can not crossfade plays without it.",
-@@ -2472,6 +2488,10 @@
+@@ -2472,6 +2491,10 @@
    "provider.plex.config_entries.plex_favorite_threshold.label": "Minimum Plex rating to import as favorite",
    "provider.plex.config_entries.plex_like_rating.description": "When you like a track or album in Music Assistant, set this rating value in Plex (0.0 = unrated, 10.0 = 5 stars).",
    "provider.plex.config_entries.plex_like_rating.label": "Plex rating when liking in Music Assistant",
@@ -7296,7 +7455,7 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..22ea09c6c1ab1614865d4a4aa81155d9
    "provider.plex.config_entries.plex_unlike_rating.description": "When you unlike a track or album in Music Assistant, set this rating value in Plex (0.0 = unrated/clear rating, 10.0 = 5 stars).",
    "provider.plex.config_entries.plex_unlike_rating.label": "Plex rating when unliking in Music Assistant",
    "provider.plex.config_entries.stream_quality.description": "Audio quality to request from Plex. Original streams the source file directly. Lower bitrates ask Plex Media Server to transcode before sending audio to Music Assistant.",
-@@ -2484,19 +2504,30 @@
+@@ -2484,19 +2507,30 @@
    "provider.plex.config_entries.sync_on_library_change.description": "Start a sync as soon as Plex finishes scanning new or changed music into this library, instead of waiting for the next scheduled sync.",
    "provider.plex.config_entries.sync_on_library_change.label": "Sync when the Plex library changes",
    "provider.plex.errors.cannot_connect": "Could not connect to the Plex server. Check the address and port, and that SSL (HTTPS) matches the secure connections setting of your Plex server. With SSL (HTTPS) on and an IP address as the server address, also turn off Verify certificate.",

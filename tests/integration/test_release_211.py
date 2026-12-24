@@ -11,6 +11,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from release211 import MANIFEST, RECIPE, SITE, OverlayChecks, digest, upstream, verify_installed
 
 
+class AutoplayPickerOverlayTests(OverlayChecks, unittest.TestCase):
+    modules = (
+        "controllers/config/core.py",
+        "controllers/config/autoplay.py",
+    )
+
+
 class InfiniteMixOverlayTests(OverlayChecks, unittest.TestCase):
     modules = (
         "controllers/player_queues/managed_pool.py",
@@ -66,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "ba8246b051b024af11e5e3964a4a63dacc290adb")
+        self.assertEqual(MANIFEST["server"], "317ba709abe889c63a506203d628792bac556787")
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])
         self.assertEqual(runpy.run_path(str(RECIPE / "prepare.py"))["WHEEL_SHA"],
                          "f9a08bfb49d67ad2a90663d50dd126516e85d50c7eda8a2ee0a42bc49be2500e")

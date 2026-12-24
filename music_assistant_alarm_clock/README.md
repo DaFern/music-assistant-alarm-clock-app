@@ -1,5 +1,21 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.4
+
+In **Settings → Players → Playback → Autoplay**, choose users, excluded music
+sources and seasonal music sources from multi-select lists. Existing selections
+are recognised, and unmatched entries remain visible until removed. Editing a
+source list stores instance IDs in the existing text format.
+See [source filter settings](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/317ba709abe889c63a506203d628792bac556787/docs/autoplay-source-filters.md).
+Updating the app restarts Music Assistant and interrupts playback.
+
+The release Dockerfile uses the official multi-architecture server image.
+`release211/server.patch` combines the fork at `317ba709a` and the app changes
+against upstream `a94178f4a`. The build checks the upstream wheel, verifies
+all 47 file entries before installation and checks the installed bytes.
+`tests/integration/server-211-tests.patch` applies to the fork checkout for
+offline tests only.
+
 ## 2.11.1-alarmclock.3
 
 Infinite Mix (Library) and Infinite Mix (Favorites) use the playback owner's
@@ -7,13 +23,6 @@ existing Autoplay source exclusions and seasonal interval, even with Autoplay
 off. Explicitly selected music remains subject to normal access permissions.
 See [source filter settings](https://github.com/DaFern/music-assistant-alarm-clock-server/blob/ba8246b051b024af11e5e3964a4a63dacc290adb/docs/autoplay-source-filters.md).
 Updating the app restarts Music Assistant and interrupts playback.
-
-The release Dockerfile uses the official multi-architecture server image.
-`release211/server.patch` combines the fork at `ba8246b05` and the app changes
-against upstream `a94178f4a`. The build checks the upstream wheel, verifies
-all 45 file entries before installation and checks the installed bytes.
-`tests/integration/server-211-tests.patch` applies to the fork checkout for
-offline tests only.
 
 ## 2.11.1-alarmclock.2
 
