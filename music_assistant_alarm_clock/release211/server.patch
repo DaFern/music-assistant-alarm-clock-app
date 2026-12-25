@@ -1520,7 +1520,7 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..61e13f4a15902409686238eb09860f9e
      """Crossfade entries: the global on/off default, mode select and global-only duration."""
      smart_fades_available = mass.streams.smart_fades_available
 diff --git a/music_assistant/controllers/player_queues/controller.py b/music_assistant/controllers/player_queues/controller.py
-index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42de28c2560 100644
+index 9049c2678e1aac940f42f19f4ffa144aef581fd0..1f9a5068a440666a5035626516b5bd5a64701cc6 100644
 --- a/music_assistant/controllers/player_queues/controller.py
 +++ b/music_assistant/controllers/player_queues/controller.py
 @@ -10,6 +10,7 @@ from __future__ import annotations
@@ -1548,7 +1548,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      committed_index,
      first_autoplay_index,
      get_current_playback_speed,
-@@ -116,9 +120,16 @@ from music_assistant.controllers.streams.errors import RadioStreamRefusedError
+@@ -116,9 +120,22 @@ from music_assistant.controllers.streams.errors import RadioStreamRefusedError
  from music_assistant.controllers.webserver.helpers.auth_middleware import (
      get_current_user,
      has_player_access,
@@ -1556,6 +1556,12 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  )
  from music_assistant.helpers.api import api_command
  from music_assistant.helpers.config_entries import PLAYBACK_TARGET_TYPES
++from music_assistant.helpers.family_mode import (
++    FAMILY_MODE,
++    FamilyModeBlocked,
++    blocked_item,
++    family_mode_enabled,
++)
 +from music_assistant.helpers.one_shot_briefing import (
 +    MixLevels,
 +    PreparedBriefing,
@@ -1565,7 +1571,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  from music_assistant.helpers.uri import parse_uri
  from music_assistant.models.music_provider import ProviderStreamLimitError
  from music_assistant.models.player import Player, PlayerMedia
-@@ -280,6 +291,10 @@ async def _resolve_audio_source_request(
+@@ -280,6 +297,10 @@ async def _resolve_audio_source_request(
      return item if isinstance(item, str) else item.uri
  
  
@@ -1576,7 +1582,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  class PlayerQueuesController(
      QueueLoaderMixin,
      PlaybackTrackerMixin,
-@@ -316,6 +331,7 @@ class PlayerQueuesController(
+@@ -316,6 +337,7 @@ class PlayerQueuesController(
          self._smart_shuffle = SmartShuffle(self)
          self._managed_pool = ManagedPool(self)
          self._media_resolver = MediaResolver(self)
@@ -1584,7 +1590,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          self.manifest.name = "Player Queues controller"
          self.manifest.description = (
              "Music Assistant's core controller which manages the queues for all players."
-@@ -481,6 +497,50 @@ class PlayerQueuesController(
+@@ -481,6 +503,50 @@ class PlayerQueuesController(
          queue_data = self.queue_data_or_none(queue_id)
          return queue_data.queue if queue_data else None
  
@@ -1635,7 +1641,65 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      def queue_data(self, queue_id: str) -> PlayerQueueData:
          """
          Return the server-side record for a queue (raises if the queue is unknown).
-@@ -1171,7 +1231,14 @@ class PlayerQueuesController(
+@@ -545,6 +611,57 @@ class PlayerQueuesController(
+
+     # Queue commands
+
++    @api_command(
++        "player_queues/family_mode",
++        required_scope=Scope.QUEUES_CONTROL,
++        allow_impersonation=True,
++    )
++    async def set_family_mode(self, queue_id: str, enabled: bool) -> None:
++        """Toggle explicit track filtering for the selected player queue."""
++        queue_id = self._resolve_queue_id(queue_id)
++        self._check_player_permission(queue_id)
++        async with self.mass.players.get_group_and_player_lock(queue_id):
++            if (data := self._queue_data.get(queue_id)) is None:
++                raise PlayerUnavailableError(f"Queue {queue_id} is not available")
++            queue = data.queue
++            if family_mode_enabled(queue) == enabled:
++                return
++            queue.extra_attributes[FAMILY_MODE] = enabled
++            index = queue.current_index
++            current = queue.current_item
++            queue.next_item = self.get_next_item(queue_id, index) if index is not None else None
++            self.signal_update(queue_id)
++            if (
++                enabled
++                and queue.active
++                and queue.state in (PlaybackState.PLAYING, PlaybackState.PAUSED)
++                and current is not None
++                and current.media_type == MediaType.TRACK
++                and index is not None
++            ):
++                skip = blocked_item(queue, current)
++                # A device may already hold the next song, or mixed audio from a flow.
++                # Retire that session before it can play through the new filter.
++                if (
++                    skip
++                    or queue.flow_mode
++                    or queue.crossfade_enabled
++                    or data.next_item_id_enqueued
++                    or (queue.index_in_buffer is not None and queue.index_in_buffer != index)
++                ):
++                    playing = queue.state == PlaybackState.PLAYING
++                    target = queue.next_item if skip else current
++                    position = 0 if skip else int(self._item_position(queue))
++                    await self._handle_stop(queue_id, keep_sleep_timer=target is not None)
++                    if playing and target is not None:
++                        await self._play_index(queue_id, target.queue_item_id, position, False)
++                    return
++            if enabled and queue.active and queue.state == PlaybackState.PLAYING and current:
++                self._preload_next_item(queue_id, current.queue_item_id)
++            else:
++                self.update_next_item_on_player(queue_id, force=True)
++            self.release_unneeded_audio(queue_id)
++
+     @api_command(
+         "player_queues/shuffle",
+         required_scope=Scope.QUEUES_CONTROL,
+@@ -1171,7 +1288,14 @@ class PlayerQueuesController(
          :param queue_id: queue_id of the playerqueue to handle the command.
          """
          self._check_player_permission(queue_id)
@@ -1651,7 +1715,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  
      @api_command(
          "player_queues/play",
-@@ -1202,47 +1269,57 @@ class PlayerQueuesController(
+@@ -1202,47 +1326,57 @@ class PlayerQueuesController(
          """
          queue_id = self._resolve_queue_id(queue_id)
          self._check_player_permission(queue_id)
@@ -1750,7 +1814,18 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  
      @api_command(
          "player_queues/play_pause",
-@@ -1358,6 +1435,35 @@ class PlayerQueuesController(
+@@ -1311,6 +1445,10 @@ class PlayerQueuesController(
+         # restart current track if elapsed > 5s, otherwise go to previous
+         if queue.corrected_elapsed_time < 5:
+             prev_index = max(current_index - 1, 0)
++            if family_mode_enabled(queue):
++                items = self._queue_data[queue_id].items
++                while prev_index > 0 and blocked_item(queue, items[prev_index]):
++                    prev_index -= 1
+         self._step_to_index(queue_id, queue, prev_index, starts_player)
+
+     @api_command(
+@@ -1358,6 +1496,35 @@ class PlayerQueuesController(
                  queue_data.pending_skip_seconds -= seconds
              raise
  
@@ -1786,7 +1861,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      @api_command(
          "player_queues/seek",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1371,6 +1477,10 @@ class PlayerQueuesController(
+@@ -1371,6 +1538,10 @@ class PlayerQueuesController(
          :param queue_id: queue_id of the queue to handle the command.
          :param position: position in seconds to seek to in the current playing item.
          """
@@ -1797,7 +1872,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          self._check_player_permission(queue_id)
          queue = self._require_active_queue(queue_id)
          queue_player = self.mass.players.get_player(queue_id, True)
-@@ -1400,6 +1510,9 @@ class PlayerQueuesController(
+@@ -1400,6 +1571,9 @@ class PlayerQueuesController(
              )
          if queue.current_index is None:
              raise InvalidCommand(f"Queue {queue_player.name} has no current index.")
@@ -1807,7 +1882,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          # Publish the seek target before the player gets there to prevent progress snapback.
          queue.elapsed_time = position
          queue.elapsed_time_last_updated = time.time()
-@@ -1407,7 +1520,12 @@ class PlayerQueuesController(
+@@ -1407,7 +1581,12 @@ class PlayerQueuesController(
          if (protocol := self._get_file_seek_protocol(queue_player, queue, position)) is not None:
              await self._seek_in_file(queue, protocol, position)
              return
@@ -1821,7 +1896,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
  
      @api_command(
          "player_queues/resume",
-@@ -1488,6 +1606,86 @@ class PlayerQueuesController(
+@@ -1488,6 +1667,86 @@ class PlayerQueuesController(
                  translation_args=[queue.display_name],
              )
  
@@ -1908,7 +1983,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      @api_command(
          "player_queues/play_index",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1516,6 +1714,734 @@ class PlayerQueuesController(
+@@ -1516,6 +1775,734 @@ class PlayerQueuesController(
          self._check_player_permission(queue_id)
          await self._play_index(queue_id, index, seek_position or None, fade_in)
  
@@ -2643,7 +2718,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      @api_command(
          "player_queues/transfer",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1543,6 +2469,9 @@ class PlayerQueuesController(
+@@ -1543,6 +2530,9 @@ class PlayerQueuesController(
          target_queue_id = self._resolve_queue_id(target_queue_id)
          self._check_player_permission(source_queue_id)
          self._check_player_permission(target_queue_id)
@@ -2653,7 +2728,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          # a switched-off target the transfer plays on is powered on before the locks are taken,
          # as a play action does: waiting for its device outlasts the wait for a player's lock.
          # The same goes for the switched-off members of a group it plays on
-@@ -1707,6 +2636,8 @@ class PlayerQueuesController(
+@@ -1707,6 +2697,8 @@ class PlayerQueuesController(
          # queue is active and preflight checks passed, update the queue details
          was_playing = queue.state == PlaybackState.PLAYING
          self._update_queue_from_player(player)
@@ -2662,7 +2737,51 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          queue_data = self._queue_data[queue_id]
          if (
              was_playing
-@@ -2502,6 +3433,186 @@ class PlayerQueuesController(
+@@ -1912,14 +2904,16 @@ class PlayerQueuesController(
+             raise QueueEmpty("Invalid item id for queue given.")
+         next_item: QueueItem | None = None
+         idx = 0
++        cursor = cur_index
++        screened: set[str] = set()
+         while True:
+-            next_index = self._get_next_index(queue_id, cur_index + idx)
++            next_index = self._get_next_index(queue_id, cursor)
+             if next_index is None:
+                 raise QueueEmpty("No more tracks left in the queue.")
+             queue_item = self.get_item(queue_id, next_index)
+             if queue_item is None:
+                 raise QueueEmpty("No more tracks left in the queue.")
+-            if idx >= 10:
++            if idx >= 10 or queue_item.queue_item_id in screened:
+                 # we only allow 10 retries to prevent infinite loops
+                 raise QueueEmpty("No more (playable) tracks left in the queue.")
+             try:
+@@ -1934,11 +2928,15 @@ class PlayerQueuesController(
+                 ):
+                     # the upcoming items were replaced while this one loaded (a mix that
+                     # refilled), so go on with the item that took its place
+-                    cur_index, idx = rebuilt_index, 0
++                    cur_index, cursor, idx = rebuilt_index, rebuilt_index, 0
++                    screened.clear()
+                     continue
+                 # we're all set, this is our next item
+                 next_item = queue_item
+                 break
++            except FamilyModeBlocked:
++                screened.add(queue_item.queue_item_id)
++                cursor = next_index
+             except ProviderStreamLimitError:
+                 # transient source capacity, do not burn a playable item over it
+                 raise
+@@ -1949,6 +2947,7 @@ class PlayerQueuesController(
+                 )
+                 queue_item.available = False
+                 idx += 1
++                cursor = next_index if family_mode_enabled(queue) else cur_index + idx
+         if idx != 0:
+             # we skipped some items, signal a queue items update
+             self.update_items(queue_id, self._queue_data[queue_id].items)
+@@ -2502,6 +3501,186 @@ class PlayerQueuesController(
              translation_args=[queue.display_name, protocol.display_name],
          )
  
@@ -2849,7 +2968,15 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      def _schedule_queue_save(self, queue_id: str) -> None:
          """Schedule the debounced write of the queue's state (and changed items) to the cache."""
          self.mass.call_later(
-@@ -3052,6 +4163,8 @@ class PlayerQueuesController(
+@@ -2913,6 +4092,7 @@ class PlayerQueuesController(
+             (queue := self.get(queue_id))
+             and queue.active
+             and queue.state == PlaybackState.PAUSED
++            and not (queue.current_item and blocked_item(queue, queue.current_item))
+             and not self.has_lost_paused_stream(queue_id)
+         ):
+             # forward the actual play/unpause command to the player,
+@@ -3052,6 +4232,8 @@ class PlayerQueuesController(
      def _clear(self, queue_id: str, skip_stop: bool = False) -> None:
          """Drop the queue's items and playback position, leaving user settings untouched."""
          queue = self._queue_data[queue_id].queue
@@ -2858,7 +2985,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          self.mass.streams.audio_processing.clear(queue_id)
          self.store_sources(queue, [])
          if queue.is_dynamic:
-@@ -3362,6 +4475,11 @@ class PlayerQueuesController(
+@@ -3362,6 +4544,11 @@ class PlayerQueuesController(
          index: int | str,
          seek_position: int | None,
          fade_in: bool,
@@ -2870,7 +2997,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      ) -> None:
          """
          Start playback of the queue at an item, or at the first playable item after it.
-@@ -3398,6 +4516,8 @@ class PlayerQueuesController(
+@@ -3398,6 +4585,8 @@ class PlayerQueuesController(
              if target_player is None:
                  raise PlayerUnavailableError(f"Player {queue_id} is not available")
              session_id = self._open_session(queue_id, queue_data)
@@ -2879,7 +3006,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
              # handle resume point of audiobook(chapter) or podcast(episode)
              if seek_position is None:
                  seek_position = (
-@@ -3423,9 +4543,50 @@ class PlayerQueuesController(
+@@ -3423,9 +4612,50 @@ class PlayerQueuesController(
  
              # try to load the item, retry with next item if it fails
              requested_index = index
@@ -2933,7 +3060,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
              # from its start the item plays anew; a start further in is a seek or a resume of
              # the playback it was in
              if index != requested_index or not seek_position:
-@@ -3499,14 +4660,34 @@ class PlayerQueuesController(
+@@ -3499,14 +4729,34 @@ class PlayerQueuesController(
          queue_data.sleep_timer_stopped_target = None
          queue_data.halted_by_command = False
  
@@ -2968,7 +3095,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          queue_data.session_id = queue_data.started_session_id = session_id
          self.release_unneeded_audio(queue_id)
          # a stream slot that is kept for the queue on a provider it does not go on with
-@@ -3525,6 +4706,8 @@ class PlayerQueuesController(
+@@ -3525,13 +4775,14 @@ class PlayerQueuesController(
          requested_index: int,
          seek_position: int,
          fade_in: bool,
@@ -2977,7 +3104,25 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
      ) -> tuple[int, QueueItem]:
          """Load the item to start at, or the first playable one after it; return its index and item."""
          queue = queue_data.queue
-@@ -3560,7 +4743,7 @@ class PlayerQueuesController(
+         index = requested_index
+         attempts = 0
+         refilled = False
+-        loaded_item: QueueItem | None = None
+         while attempts < _MAX_LOAD_ATTEMPTS:
+             queue_item = self.get_item(queue_id, index)
+             if not queue_item:
+@@ -3552,15 +4803,16 @@ class PlayerQueuesController(
+                         queue_item,
+                         seek_position if index == requested_index else 0,
+                     )
+-                    loaded_item = queue_item
+-                    break
++                    return index, queue_item
++                except FamilyModeBlocked as blocked:
++                    err = blocked
+                 except (
+                     MediaNotFoundError,
+                     AudioError,
                      ResourceTemporarilyUnavailable,
                      RetriesExhausted,
                  ) as load_err:
@@ -2986,7 +3131,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
                          load_err,
                          (
                              ProviderStreamLimitError,
-@@ -3582,6 +4765,9 @@ class PlayerQueuesController(
+@@ -3582,6 +4834,9 @@ class PlayerQueuesController(
                      # the same actionable error.
                      if isinstance(err, MediaNotFoundError):
                          queue_item.available = False
@@ -2996,7 +3141,31 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
              next_index = self._get_next_index(queue_id, index, allow_repeat=False)
              if next_index is None and queue.is_dynamic and not refilled:
                  refilled = True
-@@ -3747,16 +4933,195 @@ class PlayerQueuesController(
+@@ -3592,7 +4847,9 @@ class PlayerQueuesController(
+             if next_index is None:
+                 # Surface an AudioError's own (actionable) message;
+                 # MediaNotFoundError gets the generic wording.
+-                if isinstance(err, AudioError) and str(err):
++                if isinstance(err, FamilyModeBlocked):
++                    msg = "No more tracks available with Family Mode on"
++                elif isinstance(err, AudioError) and str(err):
+                     msg = str(err)
+                 else:
+                     msg = f"Playback failed for {queue_item.name} - no more tracks available"
+@@ -3607,10 +4864,8 @@ class PlayerQueuesController(
+             index = next_index
+             # the item being tried is the one the player is about to fetch
+             queue.index_in_buffer = index
+-        if loaded_item is None:
+-            await self._end_failed_start(queue_data)
+-            raise MediaNotFoundError("No playable item found to start playback")
+-        return index, loaded_item
++        await self._end_failed_start(queue_data)
++        raise MediaNotFoundError("No playable item found to start playback")
+
+     def _make_start_item_current(
+         self,
+@@ -3747,16 +5002,195 @@ class PlayerQueuesController(
              if queue_data.play_action_refcount <= 0:
                  queue_data.play_action_refcount = 0
                  queue.extra_attributes[ATTR_PLAY_ACTION_IN_PROGRESS] = False
@@ -3198,10 +3367,26 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..eadf44e7797697d8de0ddadc42d5a42d
          """Keep the next item of a queue in place, since an edit of it would come too late."""
          if (queue_data := self._queue_data.get(queue_id)) is None:
 diff --git a/music_assistant/controllers/player_queues/helpers.py b/music_assistant/controllers/player_queues/helpers.py
-index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..be68cb156c0bb38a13d7eb628394e651f2cd2532 100644
+index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..f2da3b88c7ca9d9e0fcb6019a058698be733c398 100644
 --- a/music_assistant/controllers/player_queues/helpers.py
 +++ b/music_assistant/controllers/player_queues/helpers.py
-@@ -103,6 +103,7 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
+@@ -7,6 +7,7 @@ import functools
+ import random
+ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+ from contextlib import ExitStack, asynccontextmanager
++from copy import copy
+ from typing import TYPE_CHECKING, Any, Concatenate, Protocol, TypedDict, TypeGuard, overload
+
+ from music_assistant_models.enums import MediaType, PlaybackState, PlayerType, SleepTimerMode
+@@ -28,6 +29,7 @@ from music_assistant.controllers.player_queues.constants import (
+ )
+ from music_assistant.controllers.players.constants import SwitchedOffAction
+ from music_assistant.helpers.external_ids import external_item_id, parse_external_item_id
++from music_assistant.helpers.family_mode import remember_track_flags
+
+ if TYPE_CHECKING:
+     from contextlib import AbstractContextManager
+@@ -103,6 +105,7 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
      *,
      switched_off: SwitchedOffAction = SwitchedOffAction.REFUSE,
      starts_unless_playing: bool = False,
@@ -3209,7 +3394,7 @@ index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..be68cb156c0bb38a13d7eb628394e651
  ) -> Callable[
      [Callable[Concatenate[PlayActionHostT, P], Awaitable[R]]],
      Callable[Concatenate[PlayActionHostT, P], Coroutine[Any, Any, R | None]],
-@@ -114,6 +115,7 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
+@@ -114,6 +117,7 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
      *,
      switched_off: SwitchedOffAction = SwitchedOffAction.REFUSE,
      starts_unless_playing: bool = False,
@@ -3217,7 +3402,7 @@ index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..be68cb156c0bb38a13d7eb628394e651
  ) -> (
      Callable[Concatenate[PlayActionHostT, P], Coroutine[Any, Any, R | None]]
      | Callable[
-@@ -204,6 +206,10 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
+@@ -204,6 +208,10 @@ def handle_play_action[PlayActionHostT: _PlayActionHost, **P, R](
                  async with self.mass.players.get_group_and_player_lock(queue_id):
                      # the queue can register anew while its player starts up: the action
                      # shows on the queue that is registered by now
@@ -3228,6 +3413,16 @@ index 414da87ad793c4dfde1e0b4baa4d27be8b4b2ad6..be68cb156c0bb38a13d7eb628394e651
                      with self._show_play_action(queue_id, while_playing=True):
                          waiting.close()
                          return await fn(self, *args, **kwargs)
+@@ -297,6 +305,9 @@ def build_queue_item(
+     queue_item.origin = origin
+     queue_item.userid = userid
+     if isinstance(queue_item.media_item, Track):
++        if remember_track_flags(queue_item):
++            # Preserve the evidence on a listing shared by repeated picks.
++            queue_item.media_item = copy(queue_item.media_item)
+         # the list-row artwork is already captured on QueueItem.image, so dropping the
+         # track's metadata here does not lose anything the queue listing still needs
+         queue_item.media_item.metadata = MediaItemMetadata()
 diff --git a/music_assistant/controllers/player_queues/infinite_mix.py b/music_assistant/controllers/player_queues/infinite_mix.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..01187fef26db998b2713d0f24c00e24c2f8013e2
@@ -3340,7 +3535,7 @@ index 0000000000000000000000000000000000000000..01187fef26db998b2713d0f24c00e24c
 +            break
 +    return count
 diff --git a/music_assistant/controllers/player_queues/managed_pool.py b/music_assistant/controllers/player_queues/managed_pool.py
-index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0b042b99a 100644
+index e5c38a2c5d76a66625b294c214f3b9425040c096..17fefbd5f51e87964cf94033b50c938a431c1d15 100644
 --- a/music_assistant/controllers/player_queues/managed_pool.py
 +++ b/music_assistant/controllers/player_queues/managed_pool.py
 @@ -34,7 +34,7 @@ import logging
@@ -3360,7 +3555,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
  from music_assistant.controllers.player_queues.constants import (
      MANAGED_POOL_SOURCE_CAP,
      MANAGED_POOL_TARGET,
-@@ -56,6 +57,11 @@ from music_assistant.controllers.player_queues.helpers import (
+@@ -56,9 +57,15 @@ from music_assistant.controllers.player_queues.helpers import (
      origin_for,
      space_by_artist,
  )
@@ -3372,7 +3567,11 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
  from music_assistant.controllers.player_queues.media_resolver import ResolvedItem
  from music_assistant.controllers.player_queues.smart_fade_ordering import order_tracks
  from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
-@@ -69,6 +75,7 @@ if TYPE_CHECKING:
++from music_assistant.helpers.family_mode import family_candidates
+ from music_assistant.helpers.provider_access import exact_provider, hidden_music_sources
+ from music_assistant.helpers.track_filter import track_filter
+
+@@ -69,6 +76,7 @@ if TYPE_CHECKING:
  
      from music_assistant.controllers.music.recency import RecencySnapshot, RecencyWindows
      from music_assistant.controllers.player_queues.controller import PlayerQueuesController
@@ -3380,7 +3579,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
  
  
  class PoolWeightModel(StrEnum):
-@@ -101,6 +108,8 @@ class DynamicSource:
+@@ -101,6 +109,8 @@ class DynamicSource:
      multiplicity: int
      fill_mode: DynamicFillMode
      candidates: list[Track] = field(default_factory=list)
@@ -3389,7 +3588,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
  
  
  @dataclass(slots=True)
-@@ -142,6 +151,8 @@ class ManagedPool:
+@@ -142,6 +152,8 @@ class ManagedPool:
          *,
          is_initial: bool,
          preceding_items: list[QueueItem] | None = None,
@@ -3398,7 +3597,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
      ) -> list[ResolvedItem]:
          """
          Build (or top up) the managed pool and return the tracks to add.
-@@ -153,6 +164,8 @@ class ManagedPool:
+@@ -153,6 +165,8 @@ class ManagedPool:
              never does; False tops the pool up to its target from all of its sources.
          :param preceding_items: The queue items the tracks will be placed behind, which the batch
              is sized and deduped against. Defaults to all of the queue's items.
@@ -3407,7 +3606,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          """
          if (queue_data := self.queues.queue_data_or_none(queue_id)) is None:
              # the queue was removed while this background refill was starting up
-@@ -161,7 +174,11 @@ class ManagedPool:
+@@ -161,7 +175,11 @@ class ManagedPool:
          # a top-up folds the dynamic playlists in so all sources are mixed, weighted and
          # recency-gated together; the initial fill, which only the tests run, skips them
          sources, snapshot, windows = await self._gather(
@@ -3420,7 +3619,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          )
          if not sources:
              return []
-@@ -197,12 +214,25 @@ class ManagedPool:
+@@ -197,12 +215,25 @@ class ManagedPool:
                  preceding_track=preceding_track,
              )
              chosen = [picks[track] for track in ordered]
@@ -3447,7 +3646,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          """
          Pick the tracks that sources just added to a queue bring into its managed pool.
  
-@@ -213,6 +243,7 @@ class ManagedPool:
+@@ -213,6 +244,7 @@ class ManagedPool:
  
          :param queue_id: The queue the sources were added to.
          :param sources: The source items just added, already stored as the queue's sources.
@@ -3455,7 +3654,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          """
          if (queue_data := self.queues.queue_data_or_none(queue_id)) is None:
              return []
-@@ -223,7 +254,7 @@ class ManagedPool:
+@@ -223,7 +255,7 @@ class ManagedPool:
          all_sources = sum(1 for item in queue_data.source_items if _uri(item))
          slots = math.ceil(MANAGED_POOL_TARGET * len(added) / all_sources)
          added_sources, snapshot, windows = await self._gather(
@@ -3464,7 +3663,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          )
          if not added_sources:
              return []
-@@ -239,9 +270,27 @@ class ManagedPool:
+@@ -239,9 +271,27 @@ class ManagedPool:
              # change their order
              space_artists=False,
          )
@@ -3492,7 +3691,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
      def forget(self, queue_id: str) -> None:
          """Drop all materialized finite-source state for a queue (it was cleared or removed)."""
          self._materialized.pop(queue_id, None)
-@@ -270,6 +319,8 @@ class ManagedPool:
+@@ -270,6 +320,8 @@ class ManagedPool:
          *,
          include_dynamic: bool,
          uris: set[str] | None = None,
@@ -3501,7 +3700,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
      ) -> tuple[list[DynamicSource], RecencySnapshot, RecencyWindows]:
          """
          Fetch the candidates of a queue's sources, with the play history to gate them against.
-@@ -278,6 +329,8 @@ class ManagedPool:
+@@ -278,6 +330,8 @@ class ManagedPool:
          :param userid: The user the queue plays for.
          :param include_dynamic: Whether to include dynamic sources.
          :param uris: Fetch only the sources with these uris; None fetches all of them.
@@ -3510,7 +3709,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
          """
          windows = self.queues.recency_windows()
          snapshot = await self.mass.music.recency.snapshot(windows, userid=userid)
-@@ -285,28 +338,46 @@ class ManagedPool:
+@@ -285,28 +339,50 @@ class ManagedPool:
          # played tracks while over-generating; allocate_refill still applies the authoritative gate
          with track_filter(lambda track: not snapshot.track_recent(track, windows.song_seconds)):
              sources = await self._collect_sources(
@@ -3522,6 +3721,10 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
 +                include_dynamic=include_dynamic,
 +                uris=uris,
              )
++        if data := self.queues.queue_data_or_none(queue_id):
++            for source in sources:
++                source.candidates = await family_candidates(data.queue, source.candidates)
++                source.seasonal = await family_candidates(data.queue, source.seasonal)
          return sources, snapshot, windows
  
      async def _collect_sources(
@@ -3561,7 +3764,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
              if is_dynamic_source(item) and not include_dynamic:
                  continue
              if not (uri := _uri(item)):
-@@ -316,12 +387,33 @@ class ManagedPool:
+@@ -316,12 +392,33 @@ class ManagedPool:
                  items.setdefault(uri, item)
          if not items:
              return []
@@ -3596,7 +3799,7 @@ index e5c38a2c5d76a66625b294c214f3b9425040c096..09167622b05cd45457fa9067cc5faca0
              else:
                  # a finite source is materialized once, then its deque feeds (and is advanced by)
                  # every refill so it plays through instead of recycling tracks that age out
-@@ -483,6 +575,79 @@ class ManagedPool:
+@@ -483,6 +580,79 @@ class ManagedPool:
          )
  
  
@@ -4072,7 +4275,7 @@ index b7b5b0cf66ca84f7785552657714e824cf696247..9ae10466f8ae5c26a0ffeccc6518c7ac
                  if dynamic_tracks:
                      queue_items = [
 diff --git a/music_assistant/controllers/player_queues/queue_loader.py b/music_assistant/controllers/player_queues/queue_loader.py
-index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218fed6c6391 100644
+index ff744a60a642ef8945b7dd8384d2359721806f45..2e21f74540ddb35e911477afc23ed8bde2f8e2e7 100644
 --- a/music_assistant/controllers/player_queues/queue_loader.py
 +++ b/music_assistant/controllers/player_queues/queue_loader.py
 @@ -11,6 +11,8 @@ from __future__ import annotations
@@ -4115,7 +4318,20 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
  from music_assistant.controllers.players.constants import SwitchedOffAction
  from music_assistant.controllers.streams.stream_sources import listed_as_unplayable
  from music_assistant.controllers.webserver.helpers.auth_middleware import (
-@@ -98,6 +109,7 @@ from music_assistant.helpers.provider_access import (
+@@ -92,12 +103,20 @@ from music_assistant.controllers.webserver.helpers.auth_middleware import (
+     user_auth_context,
+ )
+ from music_assistant.helpers.audio import get_probed_duration, store_probed_duration
++from music_assistant.helpers.family_mode import (
++    FamilyModeBlocked,
++    blocked_item,
++    family_candidates,
++    family_mode_enabled,
++    remember_track_flags,
++)
+ from music_assistant.helpers.provider_access import (
+     playback_sources,
+     playback_sources_for,
      playback_user_or_stand_in,
      resolve_playback_user,
      resolve_playback_user_or_stand_in,
@@ -4123,7 +4339,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
  )
  from music_assistant.helpers.throttle_retry import (
      RequestPriority,
-@@ -201,7 +213,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -201,7 +220,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          if queue.ended and not continues_ended_queue and option != QueueOption.REPLACE:
              # mechanical clear: the shuffle state for this batch was already settled by the caller.
              # Replace is exempt: it swaps the whole queue below without ever emptying it.
@@ -4134,7 +4350,54 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          player = self.mass.players.get_player(queue_id)
          # a player that stopped for its pause holds nothing of the queue anymore: the queue
          # plays on from its current item
-@@ -743,11 +758,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -443,6 +465,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         if not queue_item.available:
+             raise MediaNotFoundError(f"Item {queue_item.uri} is not available")
+
++        if blocked_item(queue, queue_item):
++            raise FamilyModeBlocked("Track excluded by Family Mode")
+         if queue_item.media_item and isinstance(queue_item.media_item, Track):
+             looked_up = queue_item.media_item.provider == EXTERNAL_ID_PROVIDER
+             if looked_up:
+@@ -514,6 +538,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+             elif album:
+                 # Restore original album if we have no better alternative from the library
+                 queue_item.media_item.album = album
++            if remember_track_flags(queue_item):
++                self._queue_data[queue_id].items_cache_dirty = True
++            if blocked_item(queue, queue_item):
++                raise FamilyModeBlocked("Track excluded by Family Mode")
+         if is_start:
+             # a track skip should hand its source slot to the item the user is starting
+             await self._abort_superseded_source_buffers(
+@@ -720,6 +748,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         ):
+             return None
+         # handle repeat single track
++        if family_mode_enabled(queue):
++            # One bounded pass, even with repeat-all and an entirely flagged queue.
++            # An excluded track must not trap repeat-one or consume provider retries.
++            if (
++                not is_skip
++                and queue.repeat_mode == RepeatMode.ONE
++                and 0 <= cur_index < len(queue_items)
++                and not blocked_item(queue, queue_items[cur_index])
++            ):
++                return cur_index if allow_repeat else None
++            for offset in range(1, len(queue_items) + 1):
++                candidate = cur_index + offset
++                if candidate >= len(queue_items):
++                    if not allow_repeat or queue.repeat_mode != RepeatMode.ALL:
++                        return None
++                    candidate %= len(queue_items)
++                item = queue_items[candidate]
++                if item.available and not blocked_item(queue, item):
++                    return candidate
++            return None
+         if queue.repeat_mode == RepeatMode.ONE and not is_skip:
+             return cur_index if allow_repeat else None
+         # handle cur_index is last index of the queue
+@@ -743,11 +791,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          queue = queue_data.queue
          # restore the queue owner's user context so their music sources are respected during
          # this background refill (dynamic-playlist generation honours the current user)
@@ -4150,7 +4413,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          set_current_user(playback_user)
          # the refill runs as the owner, not as a user the scheduling call impersonated
          set_impersonated_user(None)
-@@ -756,7 +770,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -756,7 +803,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # the tail cap below is a defensive ceiling so the unplayed tail never grows past
          # MANAGED_POOL_MAX.
          pool_tracks = await self._managed_pool.fill(queue_id, is_initial=False)
@@ -4159,7 +4422,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              # the queue was removed or re-registered while tracks were fetched
              return
          # keep the unplayed tail within the bounded pool size (no current_index => nothing played yet)
-@@ -865,9 +879,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -865,9 +912,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              return
          queue_data = self._queue_data[queue_id]
          mode = self._autoplay.resolve_mode(queue_id)
@@ -4172,7 +4435,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          if not queue_data.enqueued_media_items:
              # the music refill needs what the user enqueued as its seed
              return
-@@ -897,8 +914,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -897,8 +947,14 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                      tracks = await self._get_similar_tracks(
                          queue_id, seed_items=queue_data.enqueued_media_items
                      )
@@ -4180,14 +4443,16 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
 -                    tracks = await self._autoplay.get_library_tracks(queue, existing_tracks)
 +            if policy.excluded or policy.seasonal:
 +                tracks = await self._autoplay.normal_source_tracks(tracks, policy)
++            tracks = await family_candidates(queue, tracks)
 +            if not tracks and mode == AutoplayMode.AUTO:
 +                tracks = await self._autoplay.get_library_tracks(queue, existing_tracks)
++                tracks = await family_candidates(queue, tracks)
 +                if policy.excluded or policy.seasonal:
 +                    tracks = await self._autoplay.normal_source_tracks(tracks, policy)
          except MusicAssistantError as err:
              self.logger.warning(
                  "Autoplay failed to fetch tracks for queue %s: %s", queue.display_name, err
-@@ -912,13 +933,21 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -912,13 +968,23 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              [track for track in tracks if isinstance(track, Track)], snapshot, windows
          )
          tracks = await without_disliked_tracks(self.mass, queue_data.userid, tracks)
@@ -4197,7 +4462,9 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
 +                seasonal = await self._autoplay.seasonal_source_tracks(
 +                    policy, existing_tracks | set(tracks)
 +                )
-+                seasonal = await without_disliked_tracks(self.mass, owner_id, seasonal)
++                seasonal = await family_candidates(
++                    queue, await without_disliked_tracks(self.mass, owner_id, seasonal)
++                )
 +                tracks = policy.blend(tracks, gate_tracks(seasonal, snapshot, windows))
          queue_items = [
              build_queue_item(queue_id, x, userid=queue_data.userid) for x in tracks if x.available
@@ -4210,7 +4477,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              # the queue was removed or re-registered while tracks were fetched
              return
          if not queue.autoplay_enabled:
-@@ -928,6 +957,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -928,6 +994,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
      async def _fill_autoplay_similar_artist(self, queue_id: str) -> None:
          """Append a similar artist's tracks, picked the same way as playing that artist."""
          queue_data = self._queue_data[queue_id]
@@ -4219,7 +4486,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          queue = queue_data.queue
          queue_items: list[QueueItem] = []
          try:
-@@ -946,6 +977,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -946,6 +1014,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                      queue_data.userid,
                      await self._media_resolver.get_artist_tracks(artist),
                  )
@@ -4228,19 +4495,31 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              except MusicAssistantError as err:
                  self.logger.warning(
                      "Autoplay failed to fetch the tracks of %s for queue %s: %s",
-@@ -992,7 +1025,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -961,7 +1031,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+                     userid=queue_data.userid,
+                     origin=origin_for(artist, track, pin=False),
+                 )
+-                for track in tracks
++                for track in await family_candidates(queue, tracks)
+                 if can_be_enqueued(track)
+             ]
+             if queue_items:
+@@ -992,7 +1062,63 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          )
  
      @handle_play_action(switched_off=SwitchedOffAction.RUN)
 -    async def _handle_play_media(  # noqa: C901, PLR0912, PLR0915
 +    async def _handle_play_media(
-         self,
-         queue_id: str,
-         media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],
-@@ -1003,6 +1036,64 @@ class QueueLoaderMixin(_PlayerQueuesBase):
-         sort_direction: SortDirection | None = None,
-         shuffle: bool | None = None,
-         start_position: float | None = None,
++        self,
++        queue_id: str,
++        media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],
++        option: QueueOption | None = None,
++        radio_mode: bool = False,
++        start_item: PlayableMediaItemType | str | None = None,
++        sort_field: SortField | None = None,
++        sort_direction: SortDirection | None = None,
++        shuffle: bool | None = None,
++        start_position: float | None = None,
 +    ) -> None:
 +        """Commit the queue, playback profile and container history in that order."""
 +        if (data := self._queue_data.get(queue_id)) is None:
@@ -4287,22 +4566,19 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
 +                )
 +
 +    async def _resolve_and_enqueue_media(  # noqa: C901, PLR0912, PLR0915
-+        self,
-+        queue_id: str,
-+        media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],
-+        option: QueueOption | None = None,
-+        radio_mode: bool = False,
-+        start_item: PlayableMediaItemType | str | None = None,
-+        sort_field: SortField | None = None,
-+        sort_direction: SortDirection | None = None,
-+        shuffle: bool | None = None,
-+        start_position: float | None = None,
+         self,
+         queue_id: str,
+         media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],
+@@ -1003,6 +1129,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         sort_direction: SortDirection | None = None,
+         shuffle: bool | None = None,
+         start_position: float | None = None,
 +        *,
 +        container_credits: list[MediaItemType],
      ) -> None:
          """
          Play media under the player's playback lock, without checking the caller's permissions.
-@@ -1020,9 +1111,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1020,9 +1148,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          :param start_position: Position in seconds to start an audiobook or episode at, instead
              of its resume position.
          """
@@ -4312,7 +4588,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          if not (queue := self.get(queue_id)):
              raise PlayerUnavailableError(f"Queue {queue_id} is not available")
          queue_data = self._queue_data[queue_id]
-@@ -1035,6 +1123,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1035,6 +1160,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
  
          # the user requesting the playback; None for anonymous playback
          playback_user = get_current_user()
@@ -4323,7 +4599,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          playback_userid = playback_user.user_id if playback_user else None
          if playback_user:
              self.logger.info(
-@@ -1094,7 +1186,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1094,7 +1223,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          # in some cases. This is defensive handling for that parser bug.
                          requested = media_from_dict(requested)  # type: ignore[unreachable]
                          self.logger.debug("Converted to: %s", type(requested))
@@ -4336,7 +4612,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
  
                      # an audiobook keeps the account it was started from, which the library item
                      # that can take its place no longer names
-@@ -1113,6 +1209,54 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1113,6 +1246,54 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                              QueueOption.NEXT,
                          )
  
@@ -4391,7 +4667,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
                      # the user picked this to play next, so it is inserted literally: a track on
                      # any queue, and any finite item on a dynamic queue
                      plays_next = option == QueueOption.NEXT and (
-@@ -1125,11 +1269,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1125,11 +1306,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          (is_dynamic_source(media_item) or (already_dynamic and not plays_next))
                          and option in (QueueOption.ADD, QueueOption.NEXT)
                          and not isinstance(media_item, BrowseFolder)
@@ -4405,7 +4681,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
                          if is_dynamic_source(media_item):
                              # a dynamic source can rest on more than its own provider (a radio
                              # on its seed), so the owner must be able to fetch it as well
-@@ -1231,16 +1374,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1231,16 +1411,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          # a dynamic playlist/station supplies its own tracks on demand; just mark it
                          # played. The queue goes dynamic below and the bounded pool seeds its batch from
                          # all sources, so there is no need to fetch a batch here.
@@ -4423,7 +4699,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
                      elif already_dynamic and not plays_next:
                          # feed the already-active pool: keep the finite item as a (materialized) source
                          if not isinstance(media_item, BrowseFolder):
-@@ -1286,7 +1420,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1286,7 +1457,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                              artist_tracks=artist_tracks.tracks if artist_tracks else None,
                              played_copy=played_copy,
                              start_position=start_position,
@@ -4433,7 +4709,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
                          media_items += resolved_items
                          if finite_parent is not None and resolved_items:
                              # record the finite parent as a source (kept for a later dynamic
-@@ -1296,14 +1432,27 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1296,14 +1469,27 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          if plays_next:
                              play_next_items += resolved_items
  
@@ -4463,7 +4739,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              self._reset_enqueued_media_items(queue_data)
          # Use FIFO list to keep track of the last 10 played items
          queue_data.enqueued_media_items.extend(enqueued_items)
-@@ -1316,7 +1465,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1316,7 +1502,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # captured before the reassignment below replaces the local with the stored list
          added_sources = source_items
          # overwrite or append the queue's source items
@@ -4472,7 +4748,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          if replace_sources:
              # the used-up sources go with the sources they were mixed with
              queue_data.retired_source_items = []
-@@ -1328,17 +1477,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1328,17 +1514,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # a queue that just gained or lost its dynamic source resolves smart shuffle differently
          queue.smart_shuffle_active = self.is_smart_shuffle_active(queue)
  
@@ -4490,7 +4766,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          if queue.is_dynamic:
              if replace_sources or added_sources:
                  # a queue that just became dynamic, or whose sources this enqueue replaced,
-@@ -1347,17 +1485,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1347,17 +1522,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                  # playlists as DYNAMIC seed(s). A queue that already was dynamic keeps its
                  # upcoming items and only gets the share of the added sources mixed in. A
                  # play-next insert changes no source, so it leaves the tail untouched.
@@ -4511,7 +4787,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              # only play-next items are inserted literally; the others are in the pool via their
              # source
              media_items = play_next_items
-@@ -1392,6 +1525,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1392,6 +1562,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              requested_shuffle=shuffle,
          )
  
@@ -4524,7 +4800,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
      async def _resolve_play_media_entry(
          self, entry: MediaItemType | ItemMapping | str, user: User | None
      ) -> MediaItemType | BrowseFolder:
-@@ -1508,7 +1647,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1508,7 +1684,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          """Return whether an enqueue starts the queue afresh, as anything but ADD does once it ended."""
          return not queue_data.items or (queue_data.queue.ended and option != QueueOption.ADD)
  
@@ -4535,7 +4811,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          """
          (Re)build a queue's upcoming tail into a single bounded managed pool over all its sources.
  
-@@ -1557,8 +1698,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1557,8 +1735,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          self._set_transitioning(queue_id, True)
          play_action = ExitStack()
          try:
@@ -4549,7 +4825,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              )
              if option != QueueOption.REPLACE:
                  # the player may have moved on into the old tail during the fetch: what it holds,
-@@ -1629,7 +1773,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1629,7 +1810,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          self.update_next_item_on_player(queue_id)
  
      async def _fill_rebuilt_pool(
@@ -4562,7 +4838,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
      ) -> list[ResolvedItem]:
          """
          Return the tracks of a queue's rebuilt managed pool, each with the source it came from.
-@@ -1640,21 +1788,24 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1640,21 +1825,24 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          :param queue_id: The queue whose pool is rebuilt.
          :param preceding_items: The queue items the tracks will be placed behind.
          :param start_playing: Whether playback starts on the batch.
@@ -4590,7 +4866,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
          """
          Mix the share of sources just added to a dynamic queue into its upcoming items.
  
-@@ -1669,13 +1820,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1669,13 +1857,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # refill that hands out the same tracks
          self._set_transitioning(queue_id, True)
          try:
@@ -4618,7 +4894,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..e8538d65939736f8be90a6281f7f218f
              await self.load(
                  queue_id,
                  interleave_groups([queue_data.items[insert_at:], queue_items]),
-@@ -1891,7 +2055,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1891,7 +2092,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                  self.logger.exception(
                      "Plugin %s failed to prepare the start of queue %s", plugin.name, queue_id
                  )
@@ -4844,10 +5120,36 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..c64106d4a42a1cde9addfab5fce139f4
          replaced_log = pq_data.flow_mode_stream_log
          pq_data.flow_mode_stream_log = flow_log
 diff --git a/music_assistant/controllers/streams/controller.py b/music_assistant/controllers/streams/controller.py
-index 1e5fbe5c81e877b7aed4ce0b4152ea817a3f13fb..96c980b972f4d49adcb788a2b85edd61ed97b889 100644
+index 1e5fbe5c81e877b7aed4ce0b4152ea817a3f13fb..b1044afb51d9270b4ed327a5188ae31f1d054838 100644
 --- a/music_assistant/controllers/streams/controller.py
 +++ b/music_assistant/controllers/streams/controller.py
-@@ -2078,6 +2078,8 @@ class StreamsController(CoreController):
+@@ -157,6 +157,7 @@ from music_assistant.helpers.audio import (
+     get_mime_type,
+     pcm_container_bit_depth,
+ )
++from music_assistant.helpers.family_mode import blocked_item
+ from music_assistant.helpers.ffmpeg import (
+     CACHE_ATTR_FFMPEG_VERSION,
+     CACHE_ATTR_LIBSOXR_PRESENT,
+@@ -1030,6 +1031,8 @@ class StreamsController(CoreController):
+             self.mass, queue_id, session_id, player_id
+         )
+         queue_item = _resolve_queue_item(self.mass, request, queue_id, player)
++        if blocked_item(queue, queue_item):
++            raise web.HTTPNotFound(reason="Track excluded by Family Mode")
+         queue_item_id = queue_item.queue_item_id
+         # the sweeps over open requests read the item from here, however the URL named it
+         request[REQUEST_QUEUE_ITEM_ID] = queue_item_id
+@@ -1125,6 +1128,8 @@ class StreamsController(CoreController):
+         start_queue_item = self._get_flow_start_item(queue, start_queue_item_id)
+         if not start_queue_item:
+             raise web.HTTPNotFound(reason=f"Unknown Queue item: {start_queue_item_id}")
++        if blocked_item(queue, start_queue_item):
++            raise web.HTTPNotFound(reason="Track excluded by Family Mode")
+
+         plan = await self._plan_flow_stream(request, queue, start_queue_item, player)
+
+@@ -2078,6 +2083,8 @@ class StreamsController(CoreController):
                  player_id, request.path, bytes_sent
              )
              await resp.write(data)
@@ -4856,7 +5158,7 @@ index 1e5fbe5c81e877b7aed4ce0b4152ea817a3f13fb..96c980b972f4d49adcb788a2b85edd61
  
          cut_off = False
          # same registry as the single-item route: a seek moves a flow stream to a new
-@@ -3159,7 +3161,7 @@ class StreamsController(CoreController):
+@@ -3159,7 +3166,7 @@ class StreamsController(CoreController):
              )
          if mix_overlay:
              audio_input = self.audio.get_overlay_mixed_stream(queue, audio_input, pcm_format)
@@ -4865,7 +5167,7 @@ index 1e5fbe5c81e877b7aed4ce0b4152ea817a3f13fb..96c980b972f4d49adcb788a2b85edd61
  
      def _flow_audio_input(
          self,
-@@ -3189,7 +3191,7 @@ class StreamsController(CoreController):
+@@ -3189,7 +3196,7 @@ class StreamsController(CoreController):
          )
          if mix_overlay:
              flow_stream = self.audio.get_overlay_mixed_stream(queue, flow_stream, pcm_format)
@@ -4905,6 +5207,92 @@ index fe720cf15f1d79a217b990f41c4c8937b071be91..9a41e51d388c70a594361085a7dfa90f
          if last_audio_error is not None:
              raise last_audio_error
          return None
+diff --git a/music_assistant/helpers/family_mode.py b/music_assistant/helpers/family_mode.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e076899d9df1ca5adde71808ba0b024c573699bd
+--- /dev/null
++++ b/music_assistant/helpers/family_mode.py
+@@ -0,0 +1,80 @@
++"""Standard Family Mode for Music Assistant track queues."""
++
++from __future__ import annotations
++
++import asyncio
++import re
++from typing import TYPE_CHECKING
++
++from music_assistant_models.errors import MediaNotFoundError
++from music_assistant_models.media_items import Track
++
++if TYPE_CHECKING:
++    from music_assistant_models.player_queue import PlayerQueue
++    from music_assistant_models.queue_item import QueueItem
++
++FAMILY_MODE = "family_mode"
++_FLAGGED = "family_mode_flagged"
++_PROFANITY = re.compile(
++    r"(?<![^\W_])(?:"
++    r"(?:mother|mutha)?fuck(?:s|ed|ers?|ing?|ery|heads?|wits?)?|"
++    r"(?:bull|horse|dog|dip|bat|chicken)?shit(?:s|ty|ting|ted|heads?|e)?|"
++    r"ass(?:es|holes?)?|arse(?:s|holes?)?|bitch(?:es|y|ing?)?|bastards?|"
++    r"bollocks|bugger(?:s|ed|ing)?|cunts?|"  # codespell:ignore cunts
++    r"cock(?:s|suckers?)?|dick(?:s|heads?)?|"
++    r"pricks?|twats?|wank(?:s|ers?|ed|ing)?|piss(?:ed|es|ing)?|"
++    r"sluts?|whores?|puss(?:y|ies)|crap(?:py)?|(?:god)?damn(?:ed|it)?|"
++    r"nigg(?:a|er)s?|faggots?"
++    r")(?![^\W_])",
++    re.IGNORECASE,
++)
++
++
++class FamilyModeBlocked(MediaNotFoundError):
++    """A track that stays playable when Family Mode is switched off."""
++
++
++def family_mode_enabled(queue: PlayerQueue) -> bool:
++    """Treat queues created before the toggle existed as unrestricted."""
++    return getattr(queue, "extra_attributes", {}).get(FAMILY_MODE) is True
++
++
++def flagged_track(track: Track) -> bool:
++    """Check track-specific evidence; missing ratings and lyrics are allowed."""
++    return (
++        track.metadata.explicit is True
++        or "explicit" in track.name.casefold()
++        or "explicit" in (track.version or "").casefold()
++        or any(
++            text and _PROFANITY.search(text)
++            for text in (track.metadata.lyrics, track.metadata.lrc_lyrics)
++        )
++    )
++
++
++def remember_track_flags(item: QueueItem) -> bool:
++    """Return whether new evidence must be persisted with the slim queue item."""
++    if (
++        not item.extra_attributes.get(_FLAGGED)
++        and isinstance(item.media_item, Track)
++        and flagged_track(item.media_item)
++    ):
++        item.extra_attributes[_FLAGGED] = True
++        return True
++    return False
++
++
++def blocked_item(queue: PlayerQueue, item: QueueItem) -> bool:
++    """Check both listing evidence and the actual track selected for playback."""
++    return (
++        family_mode_enabled(queue)
++        and isinstance(item.media_item, Track)
++        and (item.extra_attributes.get(_FLAGGED) is True or flagged_track(item.media_item))
++    )
++
++
++async def family_candidates(queue: PlayerQueue, tracks: list[Track]) -> list[Track]:
++    """Screen normal and seasonal pools before selection, off the playback loop."""
++    if not tracks or not family_mode_enabled(queue):
++        return tracks
++    return await asyncio.to_thread(lambda: [track for track in tracks if not flagged_track(track)])
 diff --git a/music_assistant/helpers/one_shot_briefing.py b/music_assistant/helpers/one_shot_briefing.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..021a9f6e9b4eedc2a147b01c271f9b2dda2dbbae

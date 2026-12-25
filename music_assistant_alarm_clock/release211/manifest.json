@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "0b76291d1546a85d9a6b037371c6ef779b9734f3",
+  "server": "87aaab8d3dc177aff0b27485f092ecb54b89e1ba",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -44,11 +44,11 @@
     },
     "music_assistant/controllers/player_queues/controller.py": {
       "before": "fa7846c19e967760ba66d013d449d96ce45d38a995533cd2cd9d8f6a63054a44",
-      "after": "90db9150d3ea46f72659b50206752222158cc517952673b66a1168f6b8819ec1"
+      "after": "24e3615e479ead8789db05bb109f7408c3916622a9f95d1104f574eb7d93d8fc"
     },
     "music_assistant/controllers/player_queues/helpers.py": {
       "before": "3d42ec931db1b2272176c305ab90c6f81fc1cb2dc7d3c2f2b04316304d139b64",
-      "after": "97c4bd92187a1eec83faad40b18ad93327aff967c5fcb106f399846548388436"
+      "after": "d1454abba6e4676240d108688f2f05479bb674e631f1920d10cd34014784404c"
     },
     "music_assistant/controllers/player_queues/infinite_mix.py": {
       "before": null,
@@ -56,7 +56,7 @@
     },
     "music_assistant/controllers/player_queues/managed_pool.py": {
       "before": "26ff0ff6177a2818df322d22dcc91d564e3bbdacb461382d4eafb34eb764ee63",
-      "after": "2028bc3145f523f2178913ecb37c1ca68f3530b69b65a4268faa76f523eea3b6"
+      "after": "52909039bad12cfad65308e49794afec94159e1c916e620c28f596fce0b66784"
     },
     "music_assistant/controllers/player_queues/media_resolver.py": {
       "before": "87127637c00a2982bec208fd3ba865893e94bc1983cd762d119de46cb811b345",
@@ -72,7 +72,7 @@
     },
     "music_assistant/controllers/player_queues/queue_loader.py": {
       "before": "3f580d20a85db4ba93378faaab0dffacc5cdf8a25cd8f25e6f74ffad98fc8f68",
-      "after": "c6979b311cce75c3617446dd55dcc9f7fb3cd834a50c3f5e6c0195a2d90d4812"
+      "after": "02bdf249ce4f21249b8f154c834bc93ac76e92466ab89da5ccafac21137638ff"
     },
     "music_assistant/controllers/player_queues/state.py": {
       "before": "2568cf5ef57de2600e526bf38ae91251ca5ea5bd83ed1a9dc186ad84997e1bef",
@@ -96,11 +96,15 @@
     },
     "music_assistant/controllers/streams/controller.py": {
       "before": "546d882be4a0278f033dfaa55f7f74512952289e4d98c3cf3700dc115934f7bd",
-      "after": "cb28945baa3375ea216139cdbac42012e106d7d3a832e9b64044239462beb63d"
+      "after": "773942b43849bbd82706ba142229aea11edc2108db93ef06005ddec27a9146e4"
     },
     "music_assistant/controllers/streams/source_selection.py": {
       "before": "fdeb35e67b810a487095fb23e3730d48f2279e068672da1a794a6263286832dc",
       "after": "f18c28b64806d33be5ac761000a65422b987b5c282676c73f7094cbfe2e4ddcb"
+    },
+    "music_assistant/helpers/family_mode.py": {
+      "before": null,
+      "after": "8ff4e6268153189bc8352b4a950c9e40460e291ef858e44ee3d52dcf4a7a200b"
     },
     "music_assistant/helpers/one_shot_briefing.py": {
       "before": null,
@@ -192,7 +196,7 @@
     }
   },
   "plex_cases_sha256": "8782eba34abff47c4dca2331e7cf14afd7ded43e945c0a91612e8bf4f66da95c",
-  "patch_sha256": "217f6e7332f8c25c06f17000992330c65128cab5a4a9244dea3a2148d7d27de2",
+  "patch_sha256": "011dcc1e9e9503885bcc213384f9c6352a15528dfe662169827592aa2f96fbfc",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

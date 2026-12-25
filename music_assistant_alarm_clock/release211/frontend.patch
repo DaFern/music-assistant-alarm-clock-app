@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..d9229cce2d98d13cae3919db2760c861508fc107 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..1585355f42ba03b4af5c493f8c4084d91bc068d7 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..d9229cce2d98d13cae3919db2760c861
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family1"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -235,8 +235,79 @@ index 0000000000000000000000000000000000000000..e764b598db8fbb340222b40c9fce82fe
 +  line-height: 1.25;
 +}
 +</style>
+diff --git a/src/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue b/src/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..e45d917de56154de30f1e8b25785494bedffac21
+--- /dev/null
++++ b/src/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue
+@@ -0,0 +1,46 @@
++<template>
++  <TransportBtn
++    :icon-size="22"
++    :label="$t('family_mode')"
++    :aria-pressed="enabled ? 'true' : 'false'"
++    :class="{ 'text-primary opacity-100': enabled }"
++    :disabled="!queue || pending"
++    @click.stop="toggle"
++  >
++    <ShieldCheck v-if="enabled" />
++    <Shield v-else />
++  </TransportBtn>
++</template>
++
++<script setup lang="ts">
++import { Shield, ShieldCheck } from "@lucide/vue";
++import { computed, ref } from "vue";
++import api from "@/plugins/api";
++import { $t } from "@/plugins/i18n";
++import { store } from "@/plugins/store";
++import TransportBtn from "./TransportBtn.vue";
++
++const queue = computed(() => {
++  if (store.activePlayerQueue) return store.activePlayerQueue;
++  const player = store.activePlayer;
++  if (player && !player.active_source) return api.queues[player.player_id];
++  return undefined;
++});
++const enabled = computed(() => queue.value?.extra_attributes?.family_mode === true);
++const pending = ref(false);
++
++async function toggle() {
++  if (!queue.value || pending.value) return;
++  pending.value = true;
++  try {
++    await api.sendCommand("player_queues/family_mode", {
++      queue_id: queue.value.queue_id,
++      enabled: !enabled.value,
++    });
++  } catch {
++    // Command errors use the global handler; only queue updates change the shield.
++  } finally {
++    pending.value = false;
++  }
++}
++</script>
+diff --git a/src/layouts/default/PlayerOSD/PlayerControls.vue b/src/layouts/default/PlayerOSD/PlayerControls.vue
+index f9a268790a840850c7979e8a9bed6859ff544738..15a3666c216014dd3244a2eca0d166e68d41fdd0 100644
+--- a/src/layouts/default/PlayerOSD/PlayerControls.vue
++++ b/src/layouts/default/PlayerOSD/PlayerControls.vue
+@@ -1,5 +1,6 @@
+ <template>
+   <div v-if="visibleComponents" class="player-controls">
++    <FamilyModeBtn class="shrink-0 self-center" />
+     <!-- shuffle button -->
+     <div
+       v-if="visibleComponents && visibleComponents.shuffle?.isVisible"
+@@ -72,6 +73,7 @@
+ import { useSkipControls } from "@/composables/useSkipControls";
+ import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
+ import { store } from "@/plugins/store";
++import FamilyModeBtn from "./PlayerControlBtn/FamilyModeBtn.vue";
+ import NextBtn from "./PlayerControlBtn/NextBtn.vue";
+ import PlayBtn from "./PlayerControlBtn/PlayBtn.vue";
+ import PreviousBtn from "./PlayerControlBtn/PreviousBtn.vue";
 diff --git a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
-index 748195a045005088a01c39900c6038a900fccd3e..6aef317856861eacbb9e524bf0231e0b6ca6365c 100644
+index 748195a045005088a01c39900c6038a900fccd3e..f4cf65eea0ecd6094c6467c8f4aafcb6a7b4bbad 100644
 --- a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 @@ -105,6 +105,7 @@
@@ -247,7 +318,22 @@ index 748195a045005088a01c39900c6038a900fccd3e..6aef317856861eacbb9e524bf0231e0b
              <!-- player name as title if its powered off-->
              <v-card-title
                v-if="store.activePlayer?.powered == false"
-@@ -559,6 +560,7 @@ import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vu
+@@ -413,8 +414,9 @@
+               :size="30"
+               :stroke-width="(2 * 28) / 30"
+             />
++            <FamilyModeBtn v-else />
+             <ShuffleBtn
+-              v-else-if="$vuetify.display.mdAndUp"
++              v-if="!showSkip && $vuetify.display.mdAndUp"
+               :player="store.activePlayer"
+               :player-queue="store.activePlayerQueue"
+               :size="24"
+@@ -556,9 +558,11 @@ import NextBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue";
+ import PlayBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PlayBtn.vue";
+ import PreviousBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PreviousBtn.vue";
+ import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
++import FamilyModeBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue";
  import ShuffleBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/ShuffleBtn.vue";
  import SkipBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/SkipBtn.vue";
  import NowPlayingSourceBadge from "@/layouts/default/PlayerOSD/NowPlayingSourceBadge.vue";
@@ -296,6 +382,37 @@ index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf
    public async getPlayerQueues(): Promise<PlayerQueue[]> {
      // Get all registered PlayerQueues
      return this.sendCommand("player_queues/all");
+diff --git a/src/translations/en.json b/src/translations/en.json
+index 9f37a95d209dc2f6f8d8fc90d42aafb7f00be160..77a388611b0ef2983e56c0da138b01eea065cde9 100644
+--- a/src/translations/en.json
++++ b/src/translations/en.json
+@@ -1384,6 +1384,7 @@
+     },
+     "show_info": "Show info",
+     "show_select_boxes": "Show selection boxes",
++    "family_mode": "Family Mode",
+     "shuffle": "Shuffle",
+     "sort": {
+         "ascending": "Ascending",
+diff --git a/src/translations/en_GB.json b/src/translations/en_GB.json
+index 68f1cab778e7089c6d6a84a5ac8a409297b01b64..07fb995678bf5b92f47ef441d90a553a17008e67 100644
+--- a/src/translations/en_GB.json
++++ b/src/translations/en_GB.json
+@@ -335,6 +335,7 @@
+     },
+     "show_info": "Show info",
+     "show_select_boxes": "Show selection boxes",
++    "family_mode": "Family Mode",
+     "shuffle": "Shuffle",
+     "sort": {
+         "duration": "Duration",
+@@ -667,4 +668,4 @@
+         "favorites_yes": "Yes",
+         "field_favorite": "Favourite"
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/src/views/settings/ConfigEntryField.vue b/src/views/settings/ConfigEntryField.vue
 index dc1dcef8b6688f493f235993a4fb70c495edf57a..f272f681bc6b44174e55239cea4147e26d446721 100644
 --- a/src/views/settings/ConfigEntryField.vue
@@ -1334,6 +1451,81 @@ index 0000000000000000000000000000000000000000..4d8441373f1125b080f087e4111bc419
 +      ["[playback-library]", "server_unknown"],
 +      ["[playback-library]", "lookup_failed"],
 +    ]);
++  });
++});
+diff --git a/tests/layouts/FamilyModeBtn.test.ts b/tests/layouts/FamilyModeBtn.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4986c87f521acb2c67990da2eb57518be96d83c6
+--- /dev/null
++++ b/tests/layouts/FamilyModeBtn.test.ts
+@@ -0,0 +1,69 @@
++import { flushPromises, mount } from "@vue/test-utils";
++import { nextTick } from "vue";
++import { describe, expect, it, vi } from "vitest";
++import FamilyModeBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue";
++import api from "@/plugins/api";
++import { store } from "@/plugins/store";
++import { playerQueue } from "../fixtures/playerQueue";
++
++vi.mock("@/plugins/api", () => ({
++  default: { queues: {}, sendCommand: vi.fn() },
++}));
++vi.mock("@/plugins/i18n", () => ({ $t: () => "Family Mode" }));
++vi.mock("@/plugins/store", async () => {
++  const { reactive } = await import("vue");
++  return { store: reactive({}) };
++});
++
++describe("Family Mode", () => {
++  it("follows the server queue, including a player switch and a failed request", async () => {
++    const car = playerQueue({ queue_id: "car", is_dynamic: true });
++    Object.assign(store, { activePlayerQueue: car });
++    const wrapper = mount(FamilyModeBtn);
++    const button = wrapper.get("button");
++    expect(button.attributes("aria-pressed")).toBe("false");
++    vi.mocked(api.sendCommand).mockRejectedValueOnce(new Error("denied"));
++    await button.trigger("click");
++    await flushPromises();
++    expect(api.sendCommand).toHaveBeenCalledWith("player_queues/family_mode", {
++      queue_id: "car",
++      enabled: true,
++    });
++    expect(button.attributes("aria-pressed")).toBe("false");
++    Object.assign(store, {
++      activePlayerQueue: playerQueue({
++        queue_id: "home",
++        extra_attributes: { family_mode: true },
++      }),
++    });
++    await nextTick();
++    expect(button.attributes("aria-pressed")).toBe("true");
++    expect(button.classes()).toContain("text-primary");
++    await button.trigger("click");
++    expect(api.sendCommand).toHaveBeenLastCalledWith("player_queues/family_mode", {
++      queue_id: "home",
++      enabled: false,
++    });
++    Object.assign(store, { activePlayerQueue: undefined });
++    await nextTick();
++    expect(button.attributes("disabled")).toBeDefined();
++    wrapper.unmount();
++  });
++
++  it("allows setting an idle queue but disables the shield for external audio", async () => {
++    api.queues.car = playerQueue({ queue_id: "car", active: false });
++    Object.assign(store, {
++      activePlayerQueue: undefined,
++      activePlayer: { player_id: "car", active_source: null },
++    });
++    const wrapper = mount(FamilyModeBtn);
++    const button = wrapper.get("button");
++    expect(button.attributes("disabled")).toBeUndefined();
++    Object.assign(store, {
++      activePlayer: { player_id: "car", active_source: "line-in" },
++    });
++    await nextTick();
++    expect(button.attributes("disabled")).toBeDefined();
++    wrapper.unmount();
 +  });
 +});
 diff --git a/tests/layouts/PlayerTrackDetails.test.ts b/tests/layouts/PlayerTrackDetails.test.ts

@@ -100,7 +100,7 @@ class AuthClassificationTests(unittest.IsolatedAsyncioTestCase):
         ctrl.get = lambda _queue: NS(queue_id="speaker")
         ctrl.index_by_id = lambda *_args: 0
         ctrl._get_next_index = lambda _queue, index: 1 if index == 0 else None
-        item = NS(available=True, name="Missing", uri="library://track/1")
+        item = NS(queue_item_id="next", available=True, name="Missing", uri="library://track/1")
         ctrl.get_item = lambda *_args: item
         ctrl._get_resume_position = AsyncMock(return_value=0)
         ctrl._load_item = AsyncMock(side_effect=MediaNotFoundError("gone"))

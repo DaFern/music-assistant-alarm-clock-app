@@ -1,5 +1,26 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.7 — Family Mode
+
+Tap the **shield** in the mini or fullscreen player. A highlighted shield with a
+tick means Family Mode is on for that player’s queue. It starts off and is saved
+per queue, so changing accounts doesn’t switch it off. Tap again to turn it off.
+
+Family Mode skips tracks marked explicit, tracks with “explicit” in the title or
+version, and tracks with recognised English swear words in available plain or
+timed lyrics. This includes manual picks, albums, playlists, Autoplay and Infinite
+Mix. Turning it on skips a flagged song already playing, or stops playback if
+there’s nothing suitable left. Refreshing buffered audio may briefly interrupt
+a song.
+
+Unrated tracks without lyrics can still play. The filter uses metadata, so it
+can miss explicit content or skip a clean track. It doesn’t screen live radio
+or audio playing outside Music Assistant’s queue.
+
+Updating the app restarts Music Assistant and interrupts playback.
+
+The overlay pins server `87aaab8d3` and frontend `2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family1`.
+
 ## 2.11.1-alarmclock.6 — seasonal calendars and dynamic frequency
 
 In **Settings → Players → Playback → Autoplay**, select the account and tap
