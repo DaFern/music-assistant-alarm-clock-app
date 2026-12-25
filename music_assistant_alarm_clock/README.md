@@ -1,5 +1,22 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.8 — Plex Connect authentication candidate
+
+Plex Connect asks the configured Plex server to verify the caller before using
+private music. The Plex account must match a single Music Assistant owner with
+access to the player and the requested library. Linking the speaker alone does
+not grant access. If verification fails, private playback stays blocked.
+
+For testing, `Plex identity check` log entries show the command, credential
+presence, HTTP statuses, presence of identity fields and the owner match result.
+They omit credentials, identifiers and media details. Repeated results are
+limited to one per 30 seconds, up to 32 entries per player server instance.
+An owner match alone does not confirm playback. Real Plexamp handoff and
+follow-up commands still need verification on a linked speaker.
+
+This candidate pins server `0aa15c108` and includes the Family Mode controls
+from `.7`. Updating the app restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.7 — Family Mode
 
 Tap the **shield** in the mini or fullscreen player. A highlighted shield with a
