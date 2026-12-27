@@ -1,5 +1,18 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.13 — Diagnose Plexamp handoff failures
+
+When a `/downloadQueue` control returns `404`, Plex Connect can now log
+separate HTTP statuses for the anonymous request, invalid credential,
+Plexamp caller and last configured profile checked. `None` means no status
+was received. Even `comparison=matched` cannot authorise playback after a
+control returned `404`.
+
+These extra checks run only on sampled `playMedia` requests at INFO level,
+with a shared four-second deadline. Plex may create empty download queues
+without adding media or starting downloads. This candidate pins server
+`0e40681f9`. Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.12 — Plexamp account check API version
 
 Plex Connect now requests Plex Media Server API `1.0.0` on every
