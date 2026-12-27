@@ -1,5 +1,18 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.11 — Plexamp handoffs with container metadata
+
+Plex Connect now checks the account even when an authenticated `/user`
+response contains counts, text or other metadata but no child elements or
+recognised identity fields. That metadata never selects a user. The independent
+queue comparison must find one matching profile, and Music Assistant still
+checks player and library permissions. Partial or conflicting identities
+cannot use this fallback.
+
+This candidate pins server `adaad6c06`. Updating restarts Music Assistant
+and interrupts playback. Verification may create empty Plex download queues
+as described below. Live Plexamp playback still needs confirmation.
+
 ## 2.11.1-alarmclock.10 — Plexamp account matching
 
 When Plex accepts a handoff but returns an empty `/user` container, Plex

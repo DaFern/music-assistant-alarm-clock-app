@@ -7568,7 +7568,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +        return self._stop_called or self.unloading
 diff --git a/music_assistant/providers/plex_connect/access.py b/music_assistant/providers/plex_connect/access.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..b7858a51c03706ee2d9fe6ac40cd30e1619c2d20
+index 0000000000000000000000000000000000000000..fd026aa9852925d365af270e79585af686f440e4
 --- /dev/null
 +++ b/music_assistant/providers/plex_connect/access.py
 @@ -0,0 +1,661 @@
@@ -8032,12 +8032,12 @@ index 0000000000000000000000000000000000000000..b7858a51c03706ee2d9fe6ac40cd30e1
 +                check.xml_shape = "invalid"
 +                raise PlaybackDenied from None
 +        check.xml_shape = _identity_shape(root)
++        # Container counts, text and other metadata neither prove nor rule out an
++        # account. Only use the independent proof when there is no identity to parse.
 +        if (
 +            root.tag == "MediaContainer"
 +            and not len(root)
-+            and not (root.text or "").strip()
-+            and root.attrib.keys() <= {"size", "totalSize", "offset", "identifier"}
-+            and root.get("size", "0") == root.get("totalSize", "0") == "0"
++            and root.attrib.keys().isdisjoint(_IDENTITY_FIELDS)
 +        ):
 +            check.has_id = check.has_uuid = False
 +            return await _match_queue_account(
