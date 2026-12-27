@@ -7568,10 +7568,10 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +        return self._stop_called or self.unloading
 diff --git a/music_assistant/providers/plex_connect/access.py b/music_assistant/providers/plex_connect/access.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03abcaa518c3
+index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3ab4f21d0
 --- /dev/null
 +++ b/music_assistant/providers/plex_connect/access.py
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,701 @@
 +"""Resolve a Companion request against the configured PMS and MA music sources."""
 +
 +from __future__ import annotations
@@ -7584,7 +7584,7 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +from typing import TYPE_CHECKING, Any, cast
 +from urllib.parse import unquote
 +
-+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
++from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 +from defusedxml import ElementTree
 +from defusedxml.common import DefusedXmlException
 +from music_assistant_models.auth import Scope
@@ -7661,9 +7661,6 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +    has_uuid: bool | None = None
 +    queue_probe: str = ""
 +    outcome: str = "unverified"
-+    diagnose_queue_404: bool = False
-+    queue_caller: int | None = None
-+    queue_profile: int | None = None
 +
 +
 +@dataclass(frozen=True, slots=True)
@@ -8135,57 +8132,27 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +        await _IDENTITY_LIMIT.acquire()
 +        async with session.post(url, headers=headers, allow_redirects=False) as response:
 +            check.queue_probe = f"control:{response.status}"
++            if response.status >= 500 or response.status == 429:
++                raise ConnectionError
++            # /user already authenticated this credential and rejected both controls.
++            # Some PMS versions hide this route (404) from unauthenticated clients.
++            # These probes can veto an unsafe route, never establish an identity.
++            if response.status not in (401, 403, 404):
++                raise PlaybackDenied
 +            return response.status
 +
-+    invalid_headers = {**_QUEUE_HEADERS, "X-Plex-Token": secrets.token_urlsafe(32)}
-+    anonymous = await control_status(_QUEUE_HEADERS)
-+    invalid = None
-+    if anonymous >= 500 or anonymous == 429:
-+        raise ConnectionError
-+    if anonymous in (401, 403):
-+        invalid = await control_status(invalid_headers)
-+        if invalid >= 500 or invalid == 429:
-+            raise ConnectionError
-+        if invalid in (401, 403):
++    async with asyncio.timeout(4):
++        anonymous = await control_status(_QUEUE_HEADERS)
++        invalid = await control_status(
++            {**_QUEUE_HEADERS, "X-Plex-Token": secrets.token_urlsafe(32)}
++        )
++        try:
 +            return await _compare_queue_accounts(
 +                session, provider, base_url, machine, client_id, credential, profiles, check
 +            )
-+
-+    if not check.diagnose_queue_404 or 404 not in (anonymous, invalid):
-+        raise PlaybackDenied
-+
-+    # A missing control is never proof. Sample the same comparison in isolation,
-+    # discarding its identity even if every authenticated record agrees.
-+    probe = IdentityCheck(outcome="incomplete")
-+    try:
-+        async with asyncio.timeout(4):
-+            if invalid is None:
-+                invalid = await control_status(invalid_headers)
-+            if invalid >= 500 or invalid == 429:
-+                probe.outcome = "unavailable"
-+            elif invalid in (401, 403, 404):
-+                await _compare_queue_accounts(
-+                    session,
-+                    provider,
-+                    base_url,
-+                    machine,
-+                    client_id,
-+                    credential,
-+                    profiles,
-+                    probe,
-+                    diagnostic=True,
-+                )
-+                probe.outcome = "matched"
-+    except PlaybackDenied:
-+        pass
-+    except ClientError, OSError:
-+        probe.outcome = "unavailable"
-+    check.queue_probe = (
-+        f"control:404 queue_anonymous={anonymous} queue_invalid={invalid} "
-+        f"queue_caller={probe.queue_caller} queue_profile={probe.queue_profile} "
-+        f"comparison={probe.outcome.removeprefix('queue-')}"
-+    )
-+    raise PlaybackDenied
++        finally:
++            if 404 in (anonymous, invalid):
++                check.queue_probe += f" queue_anonymous={anonymous} queue_invalid={invalid}"
 +
 +
 +async def _compare_queue_accounts(
@@ -8197,15 +8164,13 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +    credential: str,
 +    profiles: dict[int, tuple[tuple[str, str], str]],
 +    check: IdentityCheck,
-+    *,
-+    diagnostic: bool = False,
 +) -> tuple[str, str]:
 +    """Require one consistent account across all distinct configured credentials."""
 +    url = f"{base_url}/downloadQueue"
 +
 +    async def account_queue(token: str, stage: str) -> tuple[int, int]:
 +        await _IDENTITY_LIMIT.acquire()
-+        if diagnostic and (
++        if (
 +            provider._baseurl.rstrip("/") != base_url
 +            or provider._plex_server.machineIdentifier != machine
 +            or provider.mass.get_provider(provider.instance_id) is not provider
@@ -8216,10 +8181,6 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +            url, headers={**_QUEUE_HEADERS, "X-Plex-Token": token}, allow_redirects=False
 +        ) as response:
 +            check.queue_probe = f"{stage}:{response.status}"
-+            if stage == "caller":
-+                check.queue_caller = response.status
-+            else:
-+                check.queue_profile = response.status
 +            container = await _probe_container(response)
 +        queues = container.get("DownloadQueue")
 +        if (
@@ -8237,17 +8198,7 @@ index 0000000000000000000000000000000000000000..1e2e812967f923d628298ed404fd03ab
 +            raise PlaybackDenied
 +        return queue_id, owner
 +
-+    try:
-+        caller = await account_queue(credential, "caller")
-+    except PlaybackDenied:
-+        # Distinguish a missing route for the delegated caller from a missing
-+        # route for a configured account. Never retry the caller's credential.
-+        if diagnostic and check.queue_caller == 404:
-+            for _, token in profiles.values():
-+                if token != credential:
-+                    await account_queue(token, "profile")
-+                    break
-+        raise
++    caller = await account_queue(credential, "caller")
 +    # The local PMS owner number is not a plex.tv account ID. Establish the
 +    # association independently for every distinct configured server credential.
 +    accounts: dict[tuple[str, str], tuple[int, int]] = {}
@@ -10059,7 +10010,7 @@ index 99e28a08b18f6e8773de3fa2e52d010c39da9086..19a6e268f3873442b9ec5fbf6c07754a
 +        except Exception as e:  # noqa: BLE001 - isolate event bus from failed broadcasts
 +            LOGGER.debug("Error broadcasting timeline: %s", type(e).__name__)
 diff --git a/music_assistant/providers/plex_connect/server.py b/music_assistant/providers/plex_connect/server.py
-index 99d72b1963d24bb8c2e069737489e7312d4a4ece..0e0136946822cf57d27425768248d608d8bc8438 100644
+index 99d72b1963d24bb8c2e069737489e7312d4a4ece..17771021e9cee1868c8bcd61d844e8c7777449de 100644
 --- a/music_assistant/providers/plex_connect/server.py
 +++ b/music_assistant/providers/plex_connect/server.py
 @@ -2,28 +2,40 @@
@@ -10326,7 +10277,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..0e0136946822cf57d27425768248d608
          )
          return web.Response(
              text=timeline_xml,
-@@ -326,6 +361,216 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -326,6 +361,209 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
              text=xml, content_type="text/xml", headers={"Access-Control-Allow-Origin": "*"}
          )
 
@@ -10335,14 +10286,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..0e0136946822cf57d27425768248d608
 +    ) -> tuple[PlaybackBinding, User | None]:
 +        """Sample identity checks using only route constants and redacted results."""
 +        sample = self._identity_logs_left > 0 and LOGGER.isEnabledFor(logging.INFO)
-+        check = IdentityCheck(
-+            diagnose_queue_404=(
-+                sample
-+                and command == "playMedia"
-+                and time.monotonic()
-+                >= self._identity_log_times.get((command, True, "queue-unverified"), 0)
-+            )
-+        )
++        check = IdentityCheck()
 +        try:
 +            return await authorize(self.provider, player_id, self.headers, request, check)
 +        finally:
@@ -10543,7 +10487,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..0e0136946822cf57d27425768248d608
      def _setup_routes(self) -> None:
          """Set up all HTTP endpoints."""
          self.app.router.add_get("/", self.handle_root)
-@@ -334,20 +579,81 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -334,20 +572,81 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          self.app.router.add_get("/player/timeline/unsubscribe", self.handle_unsubscribe)
          self.app.router.add_get("/player/timeline/poll", self.handle_poll)
 

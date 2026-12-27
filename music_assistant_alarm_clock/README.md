@@ -1,5 +1,20 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.14 — Plexamp private library handoff
+
+Plex Connect can now verify a handoff when Plex hides `/downloadQueue`
+from anonymous or invalid requests. A `404` on either control proves
+nothing about the caller. `/user` must reject both controls and accept
+the caller. If it returns no identity, the configured server must also
+return a unique match for the caller's queue ID, owner and speaker across
+all configured music profiles on that server.
+
+Missing or conflicting records block private playback. Music Assistant
+still checks the exact library, user and player permissions. Private
+controls also require a credential. These checks run at every log level.
+This candidate pins server `66a45bb47`. Updating restarts Music Assistant
+and interrupts playback.
+
 ## 2.11.1-alarmclock.13 — Diagnose Plexamp handoff failures
 
 When a `/downloadQueue` control returns `404`, Plex Connect can now log
