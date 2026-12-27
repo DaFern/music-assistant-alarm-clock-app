@@ -1,5 +1,21 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.9 — Plex Connect identity diagnostics
+
+The Plex server accepted the Plexamp handoff credential during testing of `.8`,
+but the account fields could not be identified. This candidate recognises
+explicit `userID`/`userUUID` and `userId`/`userUuid` pairs as well as `id`/`uuid`
+on a user record. Private playback still requires an unambiguous verified
+account, library and player match. Anonymous controls cannot take over a private queue.
+
+The temporary `Plex identity check` log now includes a limited XML outline.
+Only known element and identity field names appear; unknown elements are shown
+as `other`. Values, credentials and media details are omitted. The real response
+format and playback still need verification with Plexamp.
+
+This candidate pins server `7c88bfdab`. Updating restarts Music Assistant and
+interrupts playback.
+
 ## 2.11.1-alarmclock.8 — Plex Connect authentication candidate
 
 Plex Connect asks the configured Plex server to verify the caller before using
