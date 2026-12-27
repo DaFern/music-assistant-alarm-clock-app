@@ -1,5 +1,16 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.12 — Plexamp account check API version
+
+Plex Connect now requests Plex Media Server API `1.0.0` on every
+`/downloadQueue` account check. The default legacy API predates that route.
+If the server still returns `404`, private playback stays blocked. A live
+Plexamp handoff is needed to confirm compatibility.
+
+This candidate pins server `5dfd15edb`. Updating restarts Music Assistant
+and interrupts playback. Account checks may create empty Plex download
+queues without adding media or starting downloads.
+
 ## 2.11.1-alarmclock.11 — Plexamp handoffs with container metadata
 
 Plex Connect now checks the account even when an authenticated `/user`
