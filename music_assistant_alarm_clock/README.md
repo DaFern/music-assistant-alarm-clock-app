@@ -1,5 +1,21 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.10 — Plexamp account matching
+
+When Plex accepts a handoff but returns an empty `/user` container, Plex
+Connect compares the caller's download-queue record with those of configured
+profiles on the same server. The queue ID, owner and speaker must match one
+profile. Private playback still requires Music Assistant permission for the
+player and each library. Ambiguous or incomplete comparisons deny access.
+
+This check may create an empty Plex download queue per account and speaker.
+It adds no media and starts no downloads. Temporary diagnostics report the
+comparison stage and status or match result without account or queue IDs.
+Plexamp's temporary credentials still need verification on a real server.
+
+This candidate pins server `156f4be67`. Updating restarts Music Assistant and
+interrupts playback.
+
 ## 2.11.1-alarmclock.9 — Plex Connect identity diagnostics
 
 The Plex server accepted the Plexamp handoff credential during testing of `.8`,

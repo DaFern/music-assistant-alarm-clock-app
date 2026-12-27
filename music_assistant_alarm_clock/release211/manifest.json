@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "7c88bfdabd07008102ee681be1d329253565d8f5",
+  "server": "156f4be675c7ef5cf0de939bcbe0ef3e74d63aba",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -172,7 +172,7 @@
     },
     "music_assistant/providers/plex_connect/access.py": {
       "before": null,
-      "after": "5c93371a39902dc507d23fc846eafceacd80a003d2eae7bcf27a3be456aeeb5c"
+      "after": "44dceb43d2b7d4b4fafc1c0eecf46ae66bc97e7366ce87787c0ab7b24a9e8c90"
     },
     "music_assistant/providers/plex_connect/manifest.json": {
       "before": "ae1681802aab4460bcbb8df09f455e8474e3b1c5d8186743a160c188248fe427",
@@ -196,7 +196,7 @@
     },
     "music_assistant/providers/plex_connect/server.py": {
       "before": "04836d34e63ae3e4a0d3f2917c98e7c030b68d03d032476dac463dd1f351795c",
-      "after": "30e7a1f2ce589d83439a1d1e4f307664b12c7a5805aeff6d21871f344e442c23"
+      "after": "c06fac00865248dec19643a7fe9d72c3198afee0fd254552665f419aab2e5637"
     },
     "music_assistant/providers/plex_connect/timeline.py": {
       "before": "b808b0285b894e64c1f8ddcf5c6a2a6a06c2c6a2ddf24807886659fa418dbcc4",
@@ -208,7 +208,7 @@
     }
   },
   "plex_cases_sha256": "62c01325bdfc2085d942fd3935b60d5fd44761b6b56914f31743e9a3c0600e14",
-  "patch_sha256": "1e74b1b7497f6b1b2e4c7d61bdd7cf5fb7acdf922809b8114971191147b7ee0c",
+  "patch_sha256": "e55f239ec4cf4ab151d103e35c186a536afd522875436f78636d0e42a1e336c9",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",
