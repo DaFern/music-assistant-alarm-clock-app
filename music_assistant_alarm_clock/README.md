@@ -1,5 +1,11 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.21 — Player button order
+
+In the compact player, **E** now sits immediately to the left of **Family Guard**.
+In the expanded player, the left-hand group is **♡ · E · Family Guard**.
+Shuffle and Repeat still appear on wider screens.
+
 ## 2.11.1-alarmclock.20 — Mark a recording as clean
 
 Tap the red **E** on an automatically flagged song in the player or a track

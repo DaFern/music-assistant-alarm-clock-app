@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..956e03dcf606a9e145c4b9789c0380ce6016fd76 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..424940ab6bb47b116493575dbf5949529ee3e8ef 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..956e03dcf606a9e145c4b9789c0380ce
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family5.footer2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family6.footer2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -1377,24 +1377,17 @@ index 0000000000000000000000000000000000000000..68f1d6d948862b2d2a6516e9c70c897c
 +}
 +</script>
 diff --git a/src/layouts/default/PlayerOSD/PlayerControls.vue b/src/layouts/default/PlayerOSD/PlayerControls.vue
-index f9a268790a840850c7979e8a9bed6859ff544738..a15a38e5a84a0294ae0ac0a1eee506fe2a1bc053 100644
+index f9a268790a840850c7979e8a9bed6859ff544738..7b011258d1cfcfeadac880fb56f699e9709ca2ff 100644
 --- a/src/layouts/default/PlayerOSD/PlayerControls.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerControls.vue
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  <template>
    <div v-if="visibleComponents" class="player-controls">
++    <ExplicitBtn class="shrink-0 self-center" />
 +    <FamilyModeBtn class="shrink-0 self-center" />
      <!-- shuffle button -->
      <div
        v-if="visibleComponents && visibleComponents.shuffle?.isVisible"
-@@ -65,6 +66,7 @@
-         :player-queue="store.activePlayerQueue"
-       />
-     </div>
-+    <ExplicitBtn class="shrink-0 self-center" />
-   </div>
- </template>
-
 @@ -72,6 +74,8 @@
  import { useSkipControls } from "@/composables/useSkipControls";
  import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
@@ -1418,7 +1411,7 @@ index f9a268790a840850c7979e8a9bed6859ff544738..a15a38e5a84a0294ae0ac0a1eee506fe
    display: flex;
    justify-content: center;
 diff --git a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
-index 748195a045005088a01c39900c6038a900fccd3e..914ecd5555edd37f1fccd4b5b217dda794d20c7b 100644
+index 748195a045005088a01c39900c6038a900fccd3e..50033259520009819aa6f7de39a26156d4448e82 100644
 --- a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 @@ -105,6 +105,7 @@
@@ -1448,26 +1441,55 @@ index 748195a045005088a01c39900c6038a900fccd3e..914ecd5555edd37f1fccd4b5b217dda7
              </v-card-title>
              <!-- no player selected message -->
              <v-card-title
-@@ -413,8 +416,9 @@
-               :size="30"
+@@ -402,9 +405,15 @@
+           <div class="media-controls-item favorite-btn-wrapper">
+             <!-- no hover box, like the transport buttons beside them -->
+             <FavoriteMenuBtn variant="ghost-icon" icon-class="size-5.5" />
++            <template v-if="!showSkip">
++              <ExplicitBtn />
++              <FamilyModeBtn />
++            </template>
+           </div>
+-          <!-- side slots keep their width when empty so the row never shifts -->
+-          <div class="media-controls-item side-slot">
++          <div
++            v-if="showSkip || $vuetify.display.mdAndUp"
++            class="media-controls-item side-slot"
++          >
+             <!-- stroke scaled so lines match the 28px previous/next icons -->
+             <SkipBtn
+               v-if="showSkip"
+@@ -414,7 +423,7 @@
                :stroke-width="(2 * 28) / 30"
              />
-+            <FamilyModeBtn v-else />
              <ShuffleBtn
 -              v-else-if="$vuetify.display.mdAndUp"
-+              v-if="!showSkip && $vuetify.display.mdAndUp"
++              v-else
                :player="store.activePlayer"
                :player-queue="store.activePlayerQueue"
                :size="24"
-@@ -460,6 +464,7 @@
+@@ -446,7 +455,10 @@
+               :size="28"
+             />
+           </div>
+-          <div class="media-controls-item side-slot">
++          <div
++            v-if="showSkip || $vuetify.display.mdAndUp"
++            class="media-controls-item side-slot"
++          >
+             <SkipBtn
+               v-if="showSkip"
+               :player-queue="store.activePlayerQueue"
+@@ -455,7 +467,7 @@
+               :stroke-width="(2 * 28) / 30"
+             />
+             <RepeatBtn
+-              v-else-if="$vuetify.display.mdAndUp"
++              v-else
+               :player="store.activePlayer"
                :player-queue="store.activePlayerQueue"
                :size="26"
-             />
-+            <ExplicitBtn v-if="!showSkip" />
-           </div>
-           <div class="media-controls-item queue-btn-wrapper">
-             <QueueBtn variant="ghost-icon" :size="22" />
-@@ -556,9 +561,13 @@ import NextBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue";
+@@ -556,9 +568,13 @@ import NextBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue";
  import PlayBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PlayBtn.vue";
  import PreviousBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PreviousBtn.vue";
  import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
@@ -1481,6 +1503,33 @@ index 748195a045005088a01c39900c6038a900fccd3e..914ecd5555edd37f1fccd4b5b217dda7
  import PlayerFullscreenHeaderControls from "@/layouts/default/PlayerOSD/PlayerFullscreenHeaderControls.vue";
  import PlayerVolume from "@/layouts/default/PlayerOSD/PlayerVolume.vue";
  import QueueChapterList from "@/layouts/default/PlayerOSD/QueueChapterList.vue";
+@@ -1875,7 +1891,7 @@ onBeforeUnmount(() => {
+   width: calc(100% / 3);
+ }
+
+-/* Match the marginless transport icons so the play button stays centred. */
++/* Keep the outer actions together without extra margins. */
+ .media-controls > .queue-btn-wrapper,
+ .media-controls > .favorite-btn-wrapper {
+   margin: 0;
+@@ -1885,7 +1901,8 @@ onBeforeUnmount(() => {
+ @media (max-width: 539px) {
+   .media-controls {
+     justify-content: space-between;
+-    padding: 15px 10px;
++    /* Six 40px buttons, 8px extra for previous/next and 60px for play. */
++    padding: 15px clamp(0px, 50% - 154px, 10px);
+   }
+
+   .media-controls > div {
+@@ -1897,7 +1914,6 @@ onBeforeUnmount(() => {
+     margin: 0;
+   }
+
+-  /* reserve a button's width when empty so the row never shifts */
+   .side-slot {
+     min-width: 44px;
+   }
 diff --git a/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue b/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
 index 453bceeee1757cb0cff68868fcb61ad838be8006..e5564e1e291b1cbbaf13e580986c7254ba492bb9 100644
 --- a/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
@@ -3060,10 +3109,10 @@ index 0000000000000000000000000000000000000000..4d8441373f1125b080f087e4111bc419
 +});
 diff --git a/tests/layouts/FamilyModeBtn.test.ts b/tests/layouts/FamilyModeBtn.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b524e4e7bab8ffd7d1435eb9d498a66164781f2e
+index 0000000000000000000000000000000000000000..886c254da9179711f0db81ab6f1f43a33914dafa
 --- /dev/null
 +++ b/tests/layouts/FamilyModeBtn.test.ts
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,232 @@
 +// @vitest-environment happy-dom
 +import { flushPromises, mount } from "@vue/test-utils";
 +import { nextTick } from "vue";
@@ -3124,6 +3173,11 @@ index 0000000000000000000000000000000000000000..b524e4e7bab8ffd7d1435eb9d498a661
 +        });
 +        await nextTick();
 +        const row = wrapper.get(".player-controls");
++        expect(row.findAll("button").map((button) => button.attributes("aria-label"))).toEqual([
++          active ? "explicit_undo" : "explicit_mark",
++          "family_mode",
++          undefined, // Play stub
++        ]);
 +        const buttons = row.findAll("button[aria-pressed]");
 +        expect(buttons.map((button) => button.attributes("aria-pressed"))).toEqual([
 +          String(active),
@@ -3353,6 +3407,65 @@ index 34cddc3ae0cd5c4487dc125b8c43e918f608e3e1..01a2263324e253a52ef1f41e08733f86
      expect(trigger.get("[data-player-group-count]").text()).toBe("3");
      expect(trigger.attributes("aria-label")).toBe(
        "tooltip.group_members: 3 players",
+diff --git a/tests/layouts/PlayerFullscreen.test.ts b/tests/layouts/PlayerFullscreen.test.ts
+index 16ba359ac335e2e1786f437f52ee6e3e2ccce62c..4408347e80e1bd15a39364e38783c51336d1b20f 100644
+--- a/tests/layouts/PlayerFullscreen.test.ts
++++ b/tests/layouts/PlayerFullscreen.test.ts
+@@ -969,14 +969,12 @@ describe("PlayerFullscreen controls row", () => {
+     return fullscreen;
+   }
+
+-  const sideSlots = (fullscreen: VueWrapper) =>
+-    fullscreen.findAll(".media-controls > .side-slot");
+-
+   it.each([true, false])(
+     "puts skip back and forward in the side slots of an audiobook (wide: %s)",
+     async (mdAndUp) => {
+       const fullscreen = await mountControls(MediaType.AUDIOBOOK, mdAndUp);
+
++      expect(fullscreen.find("explicit-btn-stub, family-mode-btn-stub").exists()).toBe(false);
+       const skips = fullscreen.findAllComponents(SkipBtn);
+       expect(skips.map((skip) => skip.props("direction"))).toEqual([
+         "back",
+@@ -995,17 +993,27 @@ describe("PlayerFullscreen controls row", () => {
+     expect(fullscreen.findComponent(RepeatBtn).exists()).toBe(true);
+   });
+
+-  // the empty slots hold their place so the other buttons sit where they do
+-  // for an audiobook
+-  it("keeps the side slots empty for a track on a narrow screen", async () => {
+-    const fullscreen = await mountControls(MediaType.TRACK, false);
+-
+-    const slots = sideSlots(fullscreen);
+-    expect(slots).toHaveLength(2);
+-    expect(slots.every((slot) => slot.element.children.length === 0)).toBe(
+-      true,
+-    );
+-  });
++  it.each([true, false])(
++    "groups E and Family Guard beside the heart before transport (wide: %s)",
++    async (wide) => {
++      const row = (await mountControls(MediaType.TRACK, wide)).get(".media-controls");
++      expect(row.findAll(".side-slot")).toHaveLength(wide ? 2 : 0);
++      const buttons = Array.from(row.element.querySelectorAll("*"))
++        .map((el) => el.localName)
++        .filter((name) => name.endsWith("-btn-stub"));
++      expect(buttons).toEqual([
++        "favorite-menu-btn-stub",
++        "explicit-btn-stub",
++        "family-mode-btn-stub",
++        ...(wide ? ["shuffle-btn-stub"] : []),
++        "previous-btn-stub",
++        "play-btn-stub",
++        "next-btn-stub",
++        ...(wide ? ["repeat-btn-stub"] : []),
++        "queue-btn-stub",
++      ]);
++    },
++  );
+ });
+
+ describe("PlayerFullscreen source badge", () => {
 diff --git a/tests/layouts/PlayerTrackDetails.test.ts b/tests/layouts/PlayerTrackDetails.test.ts
 index fe05e7245742e8ab67a51598a530b396310fe152..aea38bae189684cee6d91e7b146ff30fcf9757fe 100644
 --- a/tests/layouts/PlayerTrackDetails.test.ts
