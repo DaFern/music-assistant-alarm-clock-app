@@ -1,5 +1,15 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.22 — Plexamp Now Playing diagnostic
+
+For two minutes after a verified private playback request, Plex Connect checks
+whether follow-up requests return a test cookie, reuse the connection or carry
+an Authorization header. The diagnostic logs only the command and these flags,
+up to 24 entries per listener. The cookie grants no access.
+
+This release investigates missing Now Playing details and controls in Plexamp.
+Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.21 — Player button order
 
 In the compact player, **E** now sits immediately to the left of **Family Guard**.

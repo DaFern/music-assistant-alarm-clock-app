@@ -73,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "8215f9729dcb165270dd850b2b4c927a53efae2a")
+        self.assertEqual(MANIFEST["server"], "0b04234f317dd3a63426d069f9d723a6b210dda6")
         frontend = json.loads((RECIPE / "frontend.json").read_text())
         self.assertEqual(digest((RECIPE / "frontend.patch").read_bytes()), frontend["patch_sha256"])
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])
