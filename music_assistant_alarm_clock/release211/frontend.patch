@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..b627d3974e3bf5acb3c639634ee1482005a5096a 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..82ebfff68ecc4e126b26d944a0fb57f74cde3a60 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,10 +7,53 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..b627d3974e3bf5acb3c639634ee14820
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3.footer1"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
+diff --git a/src/components/navigation/BottomNavigation.vue b/src/components/navigation/BottomNavigation.vue
+index 66150248826b8c09ca6ece4d38764f7c548604b1..f2e790c2636420eb4c2892f6a4ff41626253febc 100644
+--- a/src/components/navigation/BottomNavigation.vue
++++ b/src/components/navigation/BottomNavigation.vue
+@@ -34,6 +34,7 @@
+       </span>
+     </Button>
+
++    <PlayerBarGroupControl navigation />
+     <PlayerBarPlayerButton navigation />
+
+     <Button
+@@ -60,6 +61,7 @@
+ <script setup lang="ts">
+ import { Button } from "@/components/ui/button";
+ import { useCommandCenter } from "@/composables/useCommandCenter";
++import PlayerBarGroupControl from "@/layouts/default/PlayerOSD/PlayerBarGroupControl.vue";
+ import PlayerBarPlayerButton from "@/layouts/default/PlayerOSD/PlayerBarPlayerButton.vue";
+ import { eventbus } from "@/plugins/eventbus";
+ import { store } from "@/plugins/store";
+@@ -145,14 +147,21 @@ function closePlayersMenu() {
+
+ /* an open picker is the active item, so the page underneath gives up both the
+    colour and the weight and only one thing in the bar ever reads as active */
++.mobile-bottom-navigation:has([data-player-group-trigger][data-active="true"])
++  .player-control-button[aria-current="page"],
+ .mobile-bottom-navigation[data-picker-open="true"]
+   .player-control-button[data-active="true"]:not(#player-select-button) {
+   color: color-mix(in srgb, var(--foreground) 80%, transparent) !important;
+ }
+
+-.mobile-bottom-navigation:not([data-picker-open="true"])
++.mobile-bottom-navigation:not([data-picker-open="true"]):not(
++    :has([data-player-group-trigger][data-active="true"])
++  )
+   .player-control-button[data-active="true"]:not(#player-select-button)
+   .mobile-navigation-label,
++.mobile-bottom-navigation
++  [data-player-group-trigger][data-active="true"]
++  .mobile-navigation-label,
+ .mobile-bottom-navigation
+   #player-select-button[data-active="true"]
+   .mobile-navigation-label {
 diff --git a/src/composables/playbackLibrary.ts b/src/composables/playbackLibrary.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..56f83e00b4eaf81d26ea5ca6c63c3d260fe8584a
@@ -235,6 +278,138 @@ index 0000000000000000000000000000000000000000..e764b598db8fbb340222b40c9fce82fe
 +  line-height: 1.25;
 +}
 +</style>
+diff --git a/src/layouts/default/PlayerOSD/Player.vue b/src/layouts/default/PlayerOSD/Player.vue
+index 3fb384314e85c4004f78a04f601db0e28c04f509..d0a7ae55ae3cc6778e624ef5c86409b0902b966d 100644
+--- a/src/layouts/default/PlayerOSD/Player.vue
++++ b/src/layouts/default/PlayerOSD/Player.vue
+@@ -84,8 +84,6 @@
+       </div>
+       <div class="mediacontrols-bottom-right">
+         <div class="flex items-center">
+-          <!-- grouping sits beside play: both act on what this bar is playing -->
+-          <PlayerBarGroupControl floating />
+           <!-- player mobile control buttons -->
+           <PlayerControls
+             :style="{ '--play-icon-color': floatingControlColor }"
+@@ -94,8 +92,7 @@
+               shuffle: { isVisible: false },
+               play: {
+                 isVisible: true,
+-                // full strength like the grouping button beside it: the faded
+-                // rest only lifts on hover, which a touch device never reaches.
++                // Keep full strength on touch devices without hover.
+                 // Play stays the primary action but is outlined here, so the
+                 // compact row does not read as a solid block
+                 buttonClass:
+@@ -142,7 +139,6 @@ import { ImageColorPalette, paletteFromServer } from "@/helpers/utils";
+ import { getBreakpointValue } from "@/plugins/breakpoint";
+ import { store } from "@/plugins/store";
+ import { computed, ref, watch } from "vue";
+-import PlayerBarGroupControl from "./PlayerBarGroupControl.vue";
+ import PlayerBarMobileVolumeSheet from "./PlayerBarMobileVolumeSheet.vue";
+ import MoveOrJoinOffer from "./MoveOrJoinOffer.vue";
+ import FavoriteMenuBtn from "./PlayerControlBtn/FavoriteMenuBtn.vue";
+diff --git a/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue b/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
+index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dda4b549d1 100644
+--- a/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
++++ b/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
+@@ -29,38 +29,35 @@
+         <Button
+           data-player-group-trigger
+           variant="ghost"
+-          :class="[
+-            'player-control-button rounded-none px-1',
+-            floating
+-              ? 'size-11 rounded-full me-3'
+-              : 'player-bar-action player-bar-group-button h-20 w-[72px]',
+-          ]"
++          :class="
++            navigation
++              ? 'player-control-button mobile-navigation-item min-w-0 flex-1 px-1'
++              : 'player-control-button rounded-none px-1 player-bar-action player-bar-group-button h-20 w-[72px]'
++          "
+           :data-active="open"
+           :data-suppress-hover="suppressHover"
+           :aria-label="groupMembersLabel"
+           data-tour="player_group"
+           @pointerenter="onPointerEnter"
+         >
+-          <span v-if="floating" class="inline-flex">
+-            <!-- matches the track menu beside it in the floating bar -->
++          <span
++            :class="
++              navigation ? 'mobile-navigation-icon' : 'player-bar-action-icon'
++            "
++          >
+             <PlayerGroupIcon
+               :count="memberCount"
+-              :stroke-width="1.5"
+-              class="size-8"
++              :stroke-width="1.4"
++              class="size-7"
+             />
+           </span>
+-          <template v-else>
+-            <span class="player-bar-action-icon">
+-              <PlayerGroupIcon
+-                :count="memberCount"
+-                :stroke-width="1.4"
+-                class="size-7"
+-              />
+-            </span>
+-            <span class="player-bar-action-label">
+-              {{ memberCountLabel }}
+-            </span>
+-          </template>
++          <span
++            :class="
++              navigation ? 'mobile-navigation-label' : 'player-bar-action-label'
++            "
++          >
++            {{ navigation ? $t("player_type.group") : memberCountLabel }}
++          </span>
+         </Button>
+       </PopoverTrigger>
+
+@@ -123,13 +120,12 @@ import { store } from "@/plugins/store";
+ import { computed, ref, watch } from "vue";
+ import PlayerGroupPanel from "./PlayerGroupPanel.vue";
+
+-withDefaults(
++const props = withDefaults(
+   defineProps<{
+-    /** compact round trigger for the floating mobile player */
+-    floating?: boolean;
++    navigation?: boolean;
+   }>(),
+   {
+-    floating: false,
++    navigation: false,
+   },
+ );
+
+@@ -201,6 +197,13 @@ watch(
+   () => handleOpenChange(false),
+ );
+
++watch(
++  () => store.showPlayersMenu,
++  (show) => {
++    if (props.navigation && show && open.value) handleOpenChange(false);
++  },
++);
++
+ watch(filterOptions, () => {
+   if (
+     filter.value !== "all" &&
+@@ -211,6 +214,7 @@ watch(filterOptions, () => {
+ });
+
+ function handleOpenChange(value: boolean) {
++  if (props.navigation && value) store.showPlayersMenu = false;
+   open.value = value;
+   if (!value) filter.value = "all";
+ }
 diff --git a/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue b/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue
 new file mode 100644
 index 0000000000000000000000000000000000000000..8937b8e2fbde08427c82ca2172a68e8db27d2fa5
@@ -856,6 +1031,117 @@ index 0000000000000000000000000000000000000000..9b6ec1dc1b025857f822a4c93cd2f2b9
 +  open.value = false;
 +}
 +</script>
+diff --git a/tests/components/BottomNavigation.test.ts b/tests/components/BottomNavigation.test.ts
+index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a9a60ea2f 100644
+--- a/tests/components/BottomNavigation.test.ts
++++ b/tests/components/BottomNavigation.test.ts
+@@ -1,6 +1,11 @@
+ import BottomNavigation from "@/components/navigation/BottomNavigation.vue";
+ import { useCommandCenter } from "@/composables/useCommandCenter";
+-import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
++import {
++  enableAutoUnmount,
++  flushPromises,
++  mount,
++  type VueWrapper,
++} from "@vue/test-utils";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+
+ const { routeState, mockRouterPush, mockEmit } = vi.hoisted(() => ({
+@@ -20,13 +25,25 @@ vi.mock("@/plugins/eventbus", () => ({
+
+ vi.mock("@/plugins/i18n", () => ({ $t: (key: string) => key }));
+
++vi.mock("@/plugins/api", () => {
++  const api = { players: {} };
++  return { api, default: api };
++});
++
++vi.mock("@/layouts/default/PlayerOSD/PlayerGroupPanel.vue", () => ({
++  default: { name: "PlayerGroupPanel", template: "<div />" },
++}));
++
+ vi.mock("@/helpers/players", () => ({
+   getPlayerDisplayName: (player: { name: string }) => player.name,
++  canEditPlayerGroup: (player: { editable: boolean }) => player.editable,
++  getPlayerGroupMemberCount: (player: { group_members: string[] }) =>
++    player.group_members.length,
+ }));
+
+ vi.mock("@/plugins/store", async () => {
+   const { reactive } = await vi.importActual<typeof import("vue")>("vue");
+-  return { store: reactive({ showPlayersMenu: false }) };
++  return { store: reactive({ mobileLayout: true, showPlayersMenu: false }) };
+ });
+
+ const { store } = await import("@/plugins/store");
+@@ -43,7 +60,7 @@ function itemNamed(wrapper: VueWrapper, name: string) {
+ function mountNavigation() {
+   return mount(BottomNavigation, {
+     global: {
+-      stubs: { PlayerBarPlayerButton: true },
++      stubs: { PlayerBarPlayerButton: true, Teleport: true },
+       mocks: { $t: (key: string) => key },
+     },
+   });
+@@ -51,6 +68,7 @@ function mountNavigation() {
+
+ afterEach(() => {
+   routeState.name = "discover";
++  Object.assign(store, { activePlayer: undefined });
+   store.showPlayersMenu = false;
+   // the command center is app-wide singleton state
+   useCommandCenter().close();
+@@ -58,6 +76,49 @@ afterEach(() => {
+ });
+
+ describe("BottomNavigation", () => {
++  it("puts grouping between Discover and the speaker only when editable", async () => {
++    const wrapper = mountNavigation();
++    const player = {
++      player_id: "kitchen",
++      group_members: ["kitchen", "office"],
++      editable: false,
++    };
++    Object.assign(store, { activePlayer: player });
++    await wrapper.vm.$nextTick();
++    expect(wrapper.find("[data-player-group-trigger]").exists()).toBe(false);
++
++    Object.assign(store, { activePlayer: { ...player, editable: true } });
++    await wrapper.vm.$nextTick();
++    const order = wrapper
++      .findAll("button, player-bar-player-button-stub")
++      .map((element) => element.attributes("aria-label") ?? "player");
++    expect(order).toEqual([
++      "menu",
++      "discover",
++      "tooltip.group_members: 2 players",
++      "player",
++      "search",
++    ]);
++    const group = wrapper.get("[data-player-group-trigger]");
++    expect(group.get(".mobile-navigation-label").text()).toBe(
++      "player_type.group",
++    );
++    expect(group.get("[data-player-group-count]").text()).toBe("2");
++    store.activePlayer!.group_members.push("hall");
++    await wrapper.vm.$nextTick();
++    expect(group.get("[data-player-group-count]").text()).toBe("3");
++
++    store.showPlayersMenu = true;
++    await wrapper.vm.$nextTick();
++    await group.trigger("click", { button: 0, ctrlKey: false });
++    await flushPromises();
++    expect(store.showPlayersMenu).toBe(false);
++    expect(group.attributes("aria-expanded")).toBe("true");
++    store.showPlayersMenu = true;
++    await flushPromises();
++    expect(group.attributes("aria-expanded")).toBe("false");
++  });
++
+   it("puts search at the end, past the player", () => {
+     const wrapper = mountNavigation();
+     const order = wrapper
 diff --git a/tests/composables/playbackLibrary.test.ts b/tests/composables/playbackLibrary.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6b9ee613cc51579ea1ebdaf607ce4a5d05f2c17
@@ -1781,6 +2067,68 @@ index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234
 +    wrapper.unmount();
 +  });
 +});
+diff --git a/tests/layouts/Player.test.ts b/tests/layouts/Player.test.ts
+index 4907d332013425da586e13e45d555c9c71bc09c5..f1e168f6293490f0e492b201d5841dea95353138 100644
+--- a/tests/layouts/Player.test.ts
++++ b/tests/layouts/Player.test.ts
+@@ -93,13 +93,11 @@ afterEach(() => {
+ });
+
+ describe("Player floating mobile bar", () => {
+-  it("carries the grouping control, the volume slider and its sheet", () => {
++  it("leaves grouping to the footer and keeps the volume slider and sheet", () => {
+     mockStore.activePlayer = { player_id: "p1" } as PlayerModel;
+     const player = mountPlayer(true);
+
+-    expect(player.findComponent(PlayerBarGroupControl).props("floating")).toBe(
+-      true,
+-    );
++    expect(player.findComponent(PlayerBarGroupControl).exists()).toBe(false);
+     expect(player.find(".volume-slider").exists()).toBe(true);
+     expect(player.findComponent(PlayerVolume).exists()).toBe(true);
+     expect(player.findComponent(PlayerBarMobileVolumeSheet).exists()).toBe(
+diff --git a/tests/layouts/PlayerBarGroupControl.test.ts b/tests/layouts/PlayerBarGroupControl.test.ts
+index 34cddc3ae0cd5c4487dc125b8c43e918f608e3e1..01a2263324e253a52ef1f41e08733f86f53afd4d 100644
+--- a/tests/layouts/PlayerBarGroupControl.test.ts
++++ b/tests/layouts/PlayerBarGroupControl.test.ts
+@@ -36,7 +36,7 @@ vi.mock("@/helpers/players", async (importOriginal) => ({
+ const storeMock = store as unknown as { activePlayer: Player };
+ let wrapper: VueWrapper | undefined;
+
+-function mountGroupButton(props: { floating?: boolean } = {}) {
++function mountGroupButton(props: { navigation?: boolean } = {}) {
+   wrapper = mount(PlayerBarGroupControl, {
+     props,
+     global: { stubs: { PlayerGroupPanel: true, Teleport: true } },
+@@ -106,20 +106,20 @@ describe("PlayerBarGroupControl", () => {
+     );
+     wrapper?.unmount();
+
+-    // 1.5 is the weight of the track menu the floating trigger sits next to
++    // Match the neighbouring speaker icon in the mobile footer.
+     expect(
+-      mountGroupButton({ floating: true })
++      mountGroupButton({ navigation: true })
+         .get("svg")
+         .attributes("stroke-width"),
+-    ).toBe("1.5");
++    ).toBe("1.4");
+   });
+
+-  it("drops the member count label in the floating player", () => {
+-    const trigger = mountGroupButton({ floating: true });
++  it("keeps the count on the footer icon and in the accessible name", () => {
++    const trigger = mountGroupButton({ navigation: true });
+
+-    // the round floating trigger has no room for the label, so the badge is
+-    // the only place the count shows; the accessible name still spells it out
+-    expect(trigger.find(".player-bar-action-label").exists()).toBe(false);
++    expect(trigger.get(".mobile-navigation-label").text()).toBe(
++      "player_type.group",
++    );
+     expect(trigger.get("[data-player-group-count]").text()).toBe("3");
+     expect(trigger.attributes("aria-label")).toBe(
+       "tooltip.group_members: 3 players",
 diff --git a/tests/layouts/PlayerTrackDetails.test.ts b/tests/layouts/PlayerTrackDetails.test.ts
 index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6c72faf95 100644
 --- a/tests/layouts/PlayerTrackDetails.test.ts

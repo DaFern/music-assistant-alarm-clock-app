@@ -1,5 +1,12 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.17 — Mobile group controls
+
+On mobile, tap **Group** between **Discover** and the selected speaker to
+manage group members. The badge shows the player count. The button appears
+when the selected player supports grouping and replaces the one beside Play
+in the minimised player. Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.16 — Family Guard playback and mini-player fixes
 
 Turning on Family Guard keeps clean audio playing, including during a
