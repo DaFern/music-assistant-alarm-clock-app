@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..8783d79b96a0d09046ffa639de5f5efd6d191af3 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..956e03dcf606a9e145c4b9789c0380ce6016fd76 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..8783d79b96a0d09046ffa639de5f5efd
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family4.footer2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family5.footer2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -46,7 +46,7 @@ index 0000000000000000000000000000000000000000..be7a7bf315f51249e2d0ea6b0339f8b5
 +</style>
 diff --git a/src/components/ExplicitGlyph.vue b/src/components/ExplicitGlyph.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..834b5f701cea6eb93bf4ed57e10cb6fe01e5de06
+index 0000000000000000000000000000000000000000..6c07b39e2798195c4ece844d5e236c8c9e74f215
 --- /dev/null
 +++ b/src/components/ExplicitGlyph.vue
 @@ -0,0 +1,21 @@
@@ -55,13 +55,13 @@ index 0000000000000000000000000000000000000000..834b5f701cea6eb93bf4ed57e10cb6fe
 +    <rect
 +      x="2" y="2" width="20" height="20" rx="4"
 +      :fill="marked ? '#dc2626' : 'none'"
-+      :stroke="marked ? '#dc2626' : 'currentColor'"
++      :stroke="marked ? '#dc2626' : clean ? '#16a34a' : 'currentColor'"
 +      stroke-width="2"
 +    />
 +    <path
 +      d="M16 6.5H9v11h7M9 12h6"
 +      fill="none"
-+      :stroke="marked ? 'white' : 'currentColor'"
++      :stroke="marked ? 'white' : clean ? '#16a34a' : 'currentColor'"
 +      stroke-width="2.5"
 +      stroke-linejoin="round"
 +    />
@@ -69,7 +69,7 @@ index 0000000000000000000000000000000000000000..834b5f701cea6eb93bf4ed57e10cb6fe
 +</template>
 +
 +<script setup lang="ts">
-+defineProps<{ marked: boolean }>();
++defineProps<{ marked: boolean; clean?: boolean }>();
 +</script>
 diff --git a/src/components/ListviewItem.vue b/src/components/ListviewItem.vue
 index 949e2f1be33214b14923e0a7d94847196f7c74cb..d74f4474c98b7545eed51e40f0240849602470e0 100644
@@ -185,10 +185,10 @@ index c2ae80b48f7f11db7aa1a6989d9d0824fad51021..e71dcdd0719869dd20be9dc56c4cb448
    Scope,
 diff --git a/src/components/TrackExplicit.vue b/src/components/TrackExplicit.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..8041f96cfa198437b8b4dda2d87030587064286a
+index 0000000000000000000000000000000000000000..3caa635d6de16f4812295901cd5c9fc93ff545ac
 --- /dev/null
 +++ b/src/components/TrackExplicit.vue
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,47 @@
 +<template>
 +  <template v-if="item.media_type === MediaType.TRACK">
 +    <button
@@ -204,7 +204,7 @@ index 0000000000000000000000000000000000000000..8041f96cfa198437b8b4dda2d8703058
 +      @keydown.stop
 +      @click.stop="toggle"
 +    >
-+      <ExplicitGlyph :marked="marked" />
++      <ExplicitGlyph :marked="marked" :clean="status === 'clean'" />
 +    </button>
 +    <ExplicitChip v-else-if="marked" />
 +  </template>
@@ -216,15 +216,11 @@ index 0000000000000000000000000000000000000000..8041f96cfa198437b8b4dda2d8703058
 +import ExplicitChip from "@/components/ExplicitChip.vue";
 +import { useTrackRating } from "@/composables/useTrackRating";
 +import { MediaType, type MediaItemTypeOrItemMapping } from "@/plugins/api/interfaces";
-+import { $t } from "@/plugins/i18n";
++import { ratingLabel } from "@/helpers/explicitRating";
 +
 +const props = defineProps<{ item: MediaItemTypeOrItemMapping; control?: boolean }>();
 +const { status, marked, editable, toggle } = useTrackRating(() => props.item);
-+const label = computed(() => {
-+  if (status.value === "detected") return $t("explicit_detected");
-+  if (!editable.value) return $t("tooltip.explicit");
-+  return $t(marked.value ? "explicit_undo" : "explicit_mark");
-+});
++const label = computed(() => ratingLabel(status.value, editable.value));
 +</script>
 +
 +<style scoped>
@@ -825,18 +821,19 @@ index 0000000000000000000000000000000000000000..56f83e00b4eaf81d26ea5ca6c63c3d26
 +});
 diff --git a/src/composables/useTrackRating.ts b/src/composables/useTrackRating.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca961a0cef0844c8d09ef889cbcadc8118621314
+index 0000000000000000000000000000000000000000..ed61be6ff9e128b9f05b28fc0cc6d868add69137
 --- /dev/null
 +++ b/src/composables/useTrackRating.ts
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,150 @@
 +import { computed, shallowRef, watch } from "vue";
 +import api, { ConnectionState } from "@/plugins/api";
 +import { EventType, MediaType, Scope, type MediaItemTypeOrItemMapping } from "@/plugins/api/interfaces";
 +import { authManager } from "@/plugins/auth";
 +import { store } from "@/plugins/store";
 +import { parseBool } from "@/helpers/parse";
++import { changeRating, type ExplicitStatus } from "@/helpers/explicitRating";
 +
-+type Rating = { status: "manual" | "detected" | "unmarked"; revision: string };
++type Rating = { status: ExplicitStatus; revision: string };
 +
 +function entry(provider: string, id: string) {
 +  return { provider, id, refs: 0, rating: shallowRef<Rating>(), pending: shallowRef(false), generation: 0 };
@@ -930,6 +927,7 @@ index 0000000000000000000000000000000000000000..ca961a0cef0844c8d09ef889cbcadc81
 +        unsubscribe = api.subscribe(EventType.PROVIDER_EVENT, refresh, "family_explicit");
 +      }
 +      cleanup(() => {
++        current.value = undefined;
 +        if (!--row.refs) rows.delete(key);
 +        if (!rows.size) {
 +          unsubscribe?.();
@@ -939,37 +937,79 @@ index 0000000000000000000000000000000000000000..ca961a0cef0844c8d09ef889cbcadc81
 +    },
 +    { immediate: true, flush: "sync" },
 +  );
-+  const status = computed(() => {
++  const status = computed<ExplicitStatus | undefined>(() => {
++    const resolved = current.value?.rating.value?.status;
++    if (resolved === "clean") return resolved;
 +    const track = item();
 +    if ("metadata" in track && parseBool(track.metadata?.explicit || false)) return "detected";
-+    return current.value?.rating.value?.status;
++    return resolved;
 +  });
 +  const marked = computed(() => status.value === "detected" || status.value === "manual");
 +  const editable = computed(() =>
-+    (status.value === "unmarked" || status.value === "manual") &&
++    !!status.value && status.value === current.value?.rating.value?.status &&
 +    !current.value?.pending.value && authManager.hasScope(Scope.LIBRARY_WRITE) &&
 +    authManager.hasScope(Scope.QUEUES_CONTROL),
 +  );
 +
-+  async function toggle() {
++  function toggle() {
 +    const row = current.value;
 +    const rating = row?.rating.value;
 +    if (!row || !rating || !editable.value) return;
-+    row.pending.value = true;
-+    const generation = row.generation;
-+    try {
-+      await api.sendCommand("player_queues/mark_track_explicit", {
-+        provider: row.provider, item_id: row.id, revision: rating.revision, enabled: !marked.value,
-+      });
-+    } catch {
-+      // Reconcile stale revisions and uncertain replies without replaying the write.
-+    } finally {
-+      if (row.rating.value === rating) row.rating.value = undefined;
-+      row.pending.value = false;
-+      if (row.refs && generation === row.generation) refresh();
-+    }
++    return changeRating(rating.status, item().name, async (change) => {
++      // A virtual row may have been recycled while the dialog was open.
++      if (current.value !== row || row.rating.value !== rating || !editable.value) return;
++      row.pending.value = true;
++      const generation = row.generation;
++      try {
++        await api.sendCommand("player_queues/mark_track_explicit", {
++          provider: row.provider, item_id: row.id, revision: rating.revision, ...change,
++        });
++      } catch {
++        // Reconcile stale revisions and uncertain replies without replaying the write.
++      } finally {
++        if (row.rating.value === rating) row.rating.value = undefined;
++        row.pending.value = false;
++        if (row.refs && generation === row.generation) refresh();
++      }
++    });
 +  }
 +  return { status, marked, editable, toggle };
++}
+diff --git a/src/helpers/explicitRating.ts b/src/helpers/explicitRating.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7923ed87de2f31185a78eaea4a02fcac89ec810
+--- /dev/null
++++ b/src/helpers/explicitRating.ts
+@@ -0,0 +1,30 @@
++import { eventbus } from "@/plugins/eventbus";
++import { $t } from "@/plugins/i18n";
++
++export type ExplicitStatus = "manual" | "detected" | "unmarked" | "clean";
++
++export function ratingLabel(status: ExplicitStatus | undefined, editable: boolean) {
++  if (status === "detected") return $t(editable ? "explicit_clean" : "explicit_detected");
++  if (status === "clean") return $t(editable ? "explicit_restore" : "explicit_allowed");
++  if (!editable) return $t("tooltip.explicit");
++  return $t(status === "manual" ? "explicit_undo" : "explicit_mark");
++}
++
++export function changeRating(
++  status: ExplicitStatus,
++  name: string,
++  save: (change: { enabled: boolean; clean?: boolean }) => Promise<void>,
++) {
++  if (status === "detected") {
++    eventbus.emit("deleteConfirmationDialog", {
++      title: $t("explicit_clean"),
++      message: $t("explicit_clean_message"),
++      items: [name],
++      confirmLabel: $t("explicit_clean"),
++      destructive: false,
++      onConfirm: () => save({ enabled: false, clean: true }),
++    });
++    return;
++  }
++  return save(status === "clean" ? { enabled: true, clean: false } : { enabled: status === "unmarked" });
 +}
 diff --git a/src/layouts/default/PlayerOSD/CurrentExplicitChip.vue b/src/layouts/default/PlayerOSD/CurrentExplicitChip.vue
 new file mode 100644
@@ -1198,10 +1238,10 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..42a3c9554547571bbb97fe1dda5badb3
  }
 diff --git a/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue b/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..3dbc239dcff08235352c5d76257e7c5dc98e9d68
+index 0000000000000000000000000000000000000000..4bbd6d7ad69701f31fb667e51a186ba966a82698
 --- /dev/null
 +++ b/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,63 @@
 +<template>
 +  <TransportBtn
 +    :icon-size="22"
@@ -1209,53 +1249,60 @@ index 0000000000000000000000000000000000000000..3dbc239dcff08235352c5d76257e7c5d
 +    :aria-pressed="marked ? 'true' : 'false'"
 +    :aria-disabled="!editable || pending"
 +    :disabled="!status || pending"
-+    :class="{ 'opacity-100': marked }"
++    :class="{ 'opacity-100': marked || status === 'clean' }"
 +    @click.stop="toggle"
 +  >
-+    <ExplicitGlyph :marked="marked" />
++    <ExplicitGlyph :marked="marked" :clean="status === 'clean'" />
 +  </TransportBtn>
 +</template>
 +
 +<script setup lang="ts">
-+import { computed, ref } from "vue";
++import { computed, onBeforeUnmount, ref } from "vue";
 +import ExplicitGlyph from "@/components/ExplicitGlyph.vue";
 +import api from "@/plugins/api";
-+import { $t } from "@/plugins/i18n";
++import { authManager } from "@/plugins/auth";
++import { Scope } from "@/plugins/api/interfaces";
++import { changeRating, ratingLabel, type ExplicitStatus } from "@/helpers/explicitRating";
 +import { store } from "@/plugins/store";
 +import TransportBtn from "./TransportBtn.vue";
 +
 +const queue = computed(() => store.activePlayerQueue);
-+const status = computed(() => {
++const status = computed<ExplicitStatus | undefined>(() => {
 +  if (!queue.value?.active || !queue.value.current_item) return undefined;
 +  const flag = queue.value.extra_attributes?.current_explicit;
-+  return flag === "manual" || flag === "detected" || flag === "unmarked"
++  return flag === "manual" || flag === "detected" || flag === "unmarked" || flag === "clean"
 +    ? flag
 +    : undefined;
 +});
 +const marked = computed(() => status.value === "manual" || status.value === "detected");
-+const editable = computed(() => status.value === "manual" || status.value === "unmarked");
++const editable = computed(() => status.value === "manual" || status.value === "unmarked" ||
++  (!!status.value && !!store.currentUser && authManager.hasScope(Scope.LIBRARY_READ) &&
++    authManager.hasScope(Scope.LIBRARY_WRITE) && authManager.hasScope(Scope.QUEUES_CONTROL)));
 +const pending = ref(false);
-+const label = computed(() => {
-+  if (status.value === "detected") return $t("explicit_detected");
-+  if (status.value === "manual") return $t("explicit_undo");
-+  return $t("explicit_mark");
-+});
++const label = computed(() => ratingLabel(status.value, editable.value));
++let disposed = false;
++onBeforeUnmount(() => { disposed = true; });
 +
-+async function toggle() {
++function toggle() {
 +  const current = queue.value;
-+  if (!current?.current_item || !editable.value || pending.value) return;
-+  pending.value = true;
-+  try {
-+    await api.sendCommand("player_queues/mark_explicit", {
-+      queue_id: current.queue_id,
-+      queue_item_id: current.current_item.queue_item_id,
-+      enabled: !marked.value,
-+    });
-+  } catch {
-+    // Leave the indicator on the last server-confirmed rating.
-+  } finally {
-+    pending.value = false;
-+  }
++  const expected = status.value;
++  if (!current?.current_item || !expected || !editable.value || pending.value) return;
++  const viewer = store.currentUser?.user_id;
++  const queue_id = current.queue_id;
++  const { queue_item_id, name } = current.current_item;
++  return changeRating(expected, name, async (change) => {
++    if (disposed || pending.value || !editable.value || status.value !== expected ||
++      store.currentUser?.user_id !== viewer || queue.value?.queue_id !== queue_id ||
++      queue.value?.current_item?.queue_item_id !== queue_item_id) return;
++    pending.value = true;
++    try {
++      await api.sendCommand("player_queues/mark_explicit", { queue_id, queue_item_id, ...change });
++    } catch {
++      // Leave the indicator on the last server-confirmed rating.
++    } finally {
++      pending.value = false;
++    }
++  });
 +}
 +</script>
 diff --git a/src/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue b/src/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue
@@ -1511,10 +1558,10 @@ index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf
      // Get all registered PlayerQueues
      return this.sendCommand("player_queues/all");
 diff --git a/src/translations/en.json b/src/translations/en.json
-index 9f37a95d209dc2f6f8d8fc90d42aafb7f00be160..163bddcb650313d6c66549463199e85aaa8548c1 100644
+index 9f37a95d209dc2f6f8d8fc90d42aafb7f00be160..382c22bd3571cf125f22312be91b6b9ba50d04ae 100644
 --- a/src/translations/en.json
 +++ b/src/translations/en.json
-@@ -1384,6 +1384,10 @@
+@@ -1384,6 +1384,14 @@
      },
      "show_info": "Show info",
      "show_select_boxes": "Show selection boxes",
@@ -1522,14 +1569,18 @@ index 9f37a95d209dc2f6f8d8fc90d42aafb7f00be160..163bddcb650313d6c66549463199e85a
 +    "explicit_mark": "Mark track as explicit",
 +    "explicit_undo": "Remove manual explicit mark",
 +    "explicit_detected": "Explicit – detected automatically",
++    "explicit_clean": "Mark as clean for everyone",
++    "explicit_clean_message": "Family Guard will allow this recording for everyone, even if its provider, title, version or lyrics flag it as explicit. Tap the green E to restore automatic detection.",
++    "explicit_restore": "Restore automatic explicit detection",
++    "explicit_allowed": "Marked as clean for everyone",
      "shuffle": "Shuffle",
      "sort": {
          "ascending": "Ascending",
 diff --git a/src/translations/en_GB.json b/src/translations/en_GB.json
-index 68f1cab778e7089c6d6a84a5ac8a409297b01b64..bf069acd17df7995a975a450d0fc2696e0819da9 100644
+index 68f1cab778e7089c6d6a84a5ac8a409297b01b64..8344dc1b2c232828a543958f2add14fafe3ee955 100644
 --- a/src/translations/en_GB.json
 +++ b/src/translations/en_GB.json
-@@ -335,6 +335,10 @@
+@@ -335,6 +335,14 @@
      },
      "show_info": "Show info",
      "show_select_boxes": "Show selection boxes",
@@ -1537,10 +1588,14 @@ index 68f1cab778e7089c6d6a84a5ac8a409297b01b64..bf069acd17df7995a975a450d0fc2696
 +    "explicit_mark": "Mark track as explicit",
 +    "explicit_undo": "Remove manual explicit mark",
 +    "explicit_detected": "Explicit – detected automatically",
++    "explicit_clean": "Mark as clean for everyone",
++    "explicit_clean_message": "Family Guard will allow this recording for everyone, even if its provider, title, version or lyrics flag it as explicit. Tap the green E to restore automatic detection.",
++    "explicit_restore": "Restore automatic explicit detection",
++    "explicit_allowed": "Marked as clean for everyone",
      "shuffle": "Shuffle",
      "sort": {
          "duration": "Duration",
-@@ -667,4 +671,4 @@
+@@ -667,4 +675,4 @@
          "favorites_yes": "Yes",
          "field_favorite": "Favourite"
      }
@@ -2069,10 +2124,10 @@ index 855345c59e2021842bb05c2b25653809716128ae..efa6db76b043f2425fe412eebb799780
      // both keep an accessible name; only the middle items show text
 diff --git a/tests/components/TrackExplicit.test.ts b/tests/components/TrackExplicit.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac4086d54f
+index 0000000000000000000000000000000000000000..36eb85cf331be01134bb1e46dfefc2bc7fa326ea
 --- /dev/null
 +++ b/tests/components/TrackExplicit.test.ts
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,198 @@
 +// @vitest-environment happy-dom
 +import { flushPromises, mount } from "@vue/test-utils";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2081,6 +2136,7 @@ index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac
 +import { visibleTrackColumns } from "@/components/track-table/trackTableColumns";
 +import api, { ConnectionState } from "@/plugins/api";
 +import { Scope } from "@/plugins/api/interfaces";
++import { eventbus, type DeleteConfirmationDialogEvent } from "@/plugins/eventbus";
 +import { providerMapping } from "../fixtures/providerMapping";
 +import { track } from "../fixtures/track";
 +
@@ -2172,6 +2228,9 @@ index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac
 +  });
 +
 +  it("ignores replies for recycled rows and rechecks on reconnect", async () => {
++    const dialogs: DeleteConfirmationDialogEvent[] = [];
++    const capture = (dialog: DeleteConfirmationDialogEvent) => { dialogs.push(dialog); };
++    eventbus.on("deleteConfirmationDialog", capture);
 +    let resolve!: (value: unknown) => void;
 +    state.send.mockReturnValueOnce(new Promise((done) => { resolve = done; }))
 +      .mockResolvedValueOnce({ "2": { status: "detected", revision: "r2" } });
@@ -2181,14 +2240,17 @@ index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac
 +      await row.setProps({ item: track({ item_id: "2" }) });
 +      resolve({ "1": { status: "manual", revision: "r1" } });
 +      await flushPromises();
-+      expect(row.get("button").attributes("aria-disabled")).toBe("true");
++      expect(row.get("button").attributes("aria-disabled")).toBe("false");
 +      await row.get("button").trigger("click");
++      expect(dialogs).toHaveLength(1);
 +      expect(state.send).toHaveBeenCalledTimes(2);
 +      state.send.mockResolvedValueOnce({ "2": { status: "manual", revision: "r2" } });
 +      api.state.value = ConnectionState.DISCONNECTED;
 +      expect(state.listeners.size).toBe(0);
 +      api.state.value = ConnectionState.INITIALIZED;
 +      await flushPromises();
++      await dialogs[0].onConfirm();
++      expect(state.send).toHaveBeenCalledTimes(3);
 +      state.send.mockResolvedValueOnce(undefined).mockResolvedValueOnce({});
 +      await row.get("button").trigger("click");
 +      await flushPromises();
@@ -2197,6 +2259,49 @@ index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac
 +      });
 +      expect(row.get("button").attributes("aria-disabled")).toBe("true");
 +    } finally {
++      eventbus.off("deleteConfirmationDialog", capture);
++      row.unmount();
++    }
++  });
++
++  it("confirms a household exception, hides provider evidence and restores it", async () => {
++    const dialogs: DeleteConfirmationDialogEvent[] = [];
++    const capture = (dialog: DeleteConfirmationDialogEvent) => { dialogs.push(dialog); };
++    eventbus.on("deleteConfirmationDialog", capture);
++    const item = track({ metadata: { explicit: true } });
++    const detected = { "1": { status: "detected", revision: "r1" } };
++    state.send.mockResolvedValueOnce(detected)
++      .mockResolvedValueOnce(undefined)
++      .mockResolvedValueOnce({ "1": { status: "clean", revision: "r1" } })
++      .mockResolvedValueOnce(undefined)
++      .mockResolvedValueOnce(detected);
++    const row = mount({
++      render: () => h("div", [h(TrackExplicit, { item }), h(TrackExplicit, { item, control: true })]),
++    });
++    try {
++      await flushPromises();
++      expect(row.get(".explicit-chip").text()).toBe("Explicit");
++      await row.get("button").trigger("click");
++      expect(dialogs[0]).toMatchObject({ confirmLabel: "explicit_clean", items: [item.name] });
++      expect(state.send).toHaveBeenCalledTimes(1);
++      await dialogs[0].onConfirm();
++      await flushPromises();
++      expect(state.send).toHaveBeenCalledWith("player_queues/mark_track_explicit", {
++        provider: "library", item_id: "1", revision: "r1", enabled: false, clean: true,
++      });
++      expect(row.find(".explicit-chip").exists()).toBe(false);
++      expect(row.get("rect").attributes("stroke")).toBe("#16a34a");
++      expect(row.get("button").attributes("title")).toBe("explicit_restore");
++      await row.get("button").trigger("click");
++      await flushPromises();
++      expect(state.send).toHaveBeenCalledWith("player_queues/mark_track_explicit", {
++        provider: "library", item_id: "1", revision: "r1", enabled: true, clean: false,
++      });
++      expect(dialogs).toHaveLength(1);
++      expect(row.get(".explicit-chip").text()).toBe("Explicit");
++      expect(item.metadata.explicit).toBe(true);
++    } finally {
++      eventbus.off("deleteConfirmationDialog", capture);
 +      row.unmount();
 +    }
 +  });
@@ -2955,10 +3060,10 @@ index 0000000000000000000000000000000000000000..4d8441373f1125b080f087e4111bc419
 +});
 diff --git a/tests/layouts/FamilyModeBtn.test.ts b/tests/layouts/FamilyModeBtn.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234e078a777
+index 0000000000000000000000000000000000000000..b524e4e7bab8ffd7d1435eb9d498a66164781f2e
 --- /dev/null
 +++ b/tests/layouts/FamilyModeBtn.test.ts
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,227 @@
 +// @vitest-environment happy-dom
 +import { flushPromises, mount } from "@vue/test-utils";
 +import { nextTick } from "vue";
@@ -2968,6 +3073,7 @@ index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234
 +import PlayerControls from "@/layouts/default/PlayerOSD/PlayerControls.vue";
 +import controlsSource from "@/layouts/default/PlayerOSD/PlayerControls.vue?raw";
 +import api from "@/plugins/api";
++import { eventbus, type DeleteConfirmationDialogEvent } from "@/plugins/eventbus";
 +import { store } from "@/plugins/store";
 +import { playerQueue } from "../fixtures/playerQueue";
 +import { queueItem } from "../fixtures/queueItem";
@@ -2986,6 +3092,7 @@ index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234
 +  default: { queues: {}, sendCommand: vi.fn() },
 +}));
 +vi.mock("@/plugins/i18n", () => ({ $t: (key: string) => key }));
++vi.mock("@/plugins/auth", () => ({ authManager: { hasScope: () => true } }));
 +vi.mock("@/plugins/store", async () => {
 +  const { reactive } = await import("vue");
 +  return { store: reactive({}) };
@@ -3127,7 +3234,45 @@ index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234
 +    wrapper.unmount();
 +  });
 +
-+  it("shows detected ratings read-only and disables marking without a track", async () => {
++  it("confirms only the displayed recording and restores detection with one tap", async () => {
++    const dialogs: DeleteConfirmationDialogEvent[] = [];
++    const capture = (dialog: DeleteConfirmationDialogEvent) => { dialogs.push(dialog); };
++    eventbus.on("deleteConfirmationDialog", capture);
++    vi.mocked(api.sendCommand).mockClear();
++    Object.assign(store, { currentUser: { user_id: "editor" } });
++    select("detected");
++    const wrapper = mount(ExplicitBtn);
++    try {
++      const button = wrapper.get("button");
++      await button.trigger("click");
++      expect(dialogs[0].confirmLabel).toBe("explicit_clean");
++      select("detected", "second");
++      await nextTick();
++      await dialogs[0].onConfirm();
++      expect(api.sendCommand).not.toHaveBeenCalled();
++      await button.trigger("click");
++      expect(api.sendCommand).not.toHaveBeenCalled();
++      await dialogs[1].onConfirm();
++      expect(api.sendCommand).toHaveBeenCalledWith("player_queues/mark_explicit", {
++        queue_id: "queue-1", queue_item_id: "second", enabled: false, clean: true,
++      });
++      expect(button.attributes("aria-pressed")).toBe("true");
++      select("clean", "second");
++      await nextTick();
++      expect(button.attributes("aria-pressed")).toBe("false");
++      expect(button.attributes("aria-label")).toBe("explicit_restore");
++      await button.trigger("click");
++      expect(api.sendCommand).toHaveBeenLastCalledWith("player_queues/mark_explicit", {
++        queue_id: "queue-1", queue_item_id: "second", enabled: true, clean: false,
++      });
++    } finally {
++      eventbus.off("deleteConfirmationDialog", capture);
++      Object.assign(store, { currentUser: undefined });
++      wrapper.unmount();
++    }
++  });
++
++  it("keeps detection read-only when signed out and disables marking without a track", async () => {
 +    vi.mocked(api.sendCommand).mockClear();
 +    select("detected");
 +    const wrapper = mount(ExplicitBtn);
@@ -3209,7 +3354,7 @@ index 34cddc3ae0cd5c4487dc125b8c43e918f608e3e1..01a2263324e253a52ef1f41e08733f86
      expect(trigger.attributes("aria-label")).toBe(
        "tooltip.group_members: 3 players",
 diff --git a/tests/layouts/PlayerTrackDetails.test.ts b/tests/layouts/PlayerTrackDetails.test.ts
-index fe05e7245742e8ab67a51598a530b396310fe152..d685a583c28dd80443ee753dcff1a1f78aacbbf1 100644
+index fe05e7245742e8ab67a51598a530b396310fe152..aea38bae189684cee6d91e7b146ff30fcf9757fe 100644
 --- a/tests/layouts/PlayerTrackDetails.test.ts
 +++ b/tests/layouts/PlayerTrackDetails.test.ts
 @@ -7,6 +7,7 @@ import { EMPTY_COLOR_PALETTE } from "@/helpers/utils";
@@ -3252,7 +3397,7 @@ index fe05e7245742e8ab67a51598a530b396310fe152..d685a583c28dd80443ee753dcff1a1f7
 +  it.each([true, false])("pins the chip beside the title (compact: %s)", async (compact) => {
 +    const details = mountDetails(compact);
 +    try {
-+      for (const status of ["manual", "detected", "unmarked"]) {
++      for (const status of ["manual", "detected", "clean", "unmarked"]) {
 +        store.activePlayerQueue = playerQueue({
 +          current_item: queueItem(),
 +          extra_attributes: { current_explicit: status },
@@ -3260,7 +3405,7 @@ index fe05e7245742e8ab67a51598a530b396310fe152..d685a583c28dd80443ee753dcff1a1f7
 +        await nextTick();
 +        const title = details.get(".v-list-item-title");
 +        expect(title.text()).toContain("Song title");
-+        expect(title.find(".explicit-chip").exists()).toBe(status !== "unmarked");
++        expect(title.find(".explicit-chip").exists()).toBe(status === "manual" || status === "detected");
 +        expect(title.find(".ma-line-clamp-1 .explicit-chip").exists()).toBe(false);
 +      }
 +    } finally {

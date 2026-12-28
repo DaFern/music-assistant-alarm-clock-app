@@ -1,5 +1,18 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.20 — Mark a recording as clean
+
+Tap the red **E** on an automatically flagged song in the player or a track
+list and confirm **Mark as clean for everyone**. The Explicit label disappears
+and Family Guard allows that recording across the household, including in
+automatic mixes. This overrides provider tags, titles, versions and lyrics.
+The choice survives restarts and library refreshes with the same source IDs.
+
+Tap the green **E** to restore automatic detection. Guarded players you
+control will skip the recording if it's still flagged. This requires library
+read/write and queue control. Provider metadata and access restrictions stay
+in effect. Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.19 — Explicit labels and track-list controls
 
 A red-orange **Explicit** label now appears beside flagged titles in the
