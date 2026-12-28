@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..82ebfff68ecc4e126b26d944a0fb57f74cde3a60 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..ddfef44620c65ca1b259f6402b9f3e10809bb471 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,15 +7,24 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..82ebfff68ecc4e126b26d944a0fb57f7
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3.footer1"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3.footer2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
 diff --git a/src/components/navigation/BottomNavigation.vue b/src/components/navigation/BottomNavigation.vue
-index 66150248826b8c09ca6ece4d38764f7c548604b1..f2e790c2636420eb4c2892f6a4ff41626253febc 100644
+index 66150248826b8c09ca6ece4d38764f7c548604b1..342259fcd8a0b2319e92c1d2022e66a91f20b43d 100644
 --- a/src/components/navigation/BottomNavigation.vue
 +++ b/src/components/navigation/BottomNavigation.vue
-@@ -34,6 +34,7 @@
+@@ -8,7 +8,7 @@
+   >
+     <Button
+       variant="ghost"
+-      class="player-control-button mobile-navigation-item mobile-navigation-item--bare px-1"
++      class="player-control-button mobile-navigation-item mobile-navigation-item--bare min-w-0 flex-1 px-1"
+       :aria-label="$t('menu')"
+       data-tour="menu"
+       @click="handleMenuClick"
+@@ -34,11 +34,12 @@
        </span>
      </Button>
 
@@ -23,6 +32,12 @@ index 66150248826b8c09ca6ece4d38764f7c548604b1..f2e790c2636420eb4c2892f6a4ff4162
      <PlayerBarPlayerButton navigation />
 
      <Button
+       variant="ghost"
+-      class="player-control-button mobile-navigation-item mobile-navigation-item--bare px-1"
++      class="player-control-button mobile-navigation-item mobile-navigation-item--bare min-w-0 flex-1 px-1"
+       :data-active="commandCenterOpen"
+       :aria-expanded="commandCenterOpen"
+       :aria-label="$t('search')"
 @@ -60,6 +61,7 @@
  <script setup lang="ts">
  import { Button } from "@/components/ui/button";
@@ -54,6 +69,46 @@ index 66150248826b8c09ca6ece4d38764f7c548604b1..f2e790c2636420eb4c2892f6a4ff4162
  .mobile-bottom-navigation
    #player-select-button[data-active="true"]
    .mobile-navigation-label {
+@@ -167,6 +176,8 @@ function closePlayersMenu() {
+      across it */
+   border-radius: 24px !important;
+   height: var(--mobile-navigation-item-height) !important;
++  /* A long speaker name must truncate inside its fifth of the dock. */
++  grid-template-columns: minmax(0, 1fr);
+   grid-template-rows: 30px 16px;
+   align-content: center;
+   justify-items: center;
+@@ -177,13 +188,27 @@ function closePlayersMenu() {
+   padding-bottom: 2px !important;
+ }
+
+-/* no label, so the icon takes the whole height and the button only claims the
+-   width it needs */
++/* The icon-only ends get the same share of the row as the labelled buttons. */
+ .player-control-button.mobile-navigation-item--bare {
+-  width: 60px;
+   grid-template-rows: 1fr;
+ }
+
++@media (max-width: 480px) {
++  :root .mobile-bottom-navigation {
++    padding-inline: 6px !important;
++  }
++
++  .player-control-button.mobile-navigation-item {
++    padding-inline: 2px !important;
++  }
++
++  /* Shrink the glyphs, keeping the full button height for touch. */
++  .mobile-navigation-icon svg {
++    width: 24px !important;
++    height: 24px !important;
++  }
++}
++
+ .mobile-navigation-icon {
+   display: flex;
+   height: 30px;
 diff --git a/src/composables/playbackLibrary.ts b/src/composables/playbackLibrary.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..56f83e00b4eaf81d26ea5ca6c63c3d260fe8584a
@@ -310,10 +365,17 @@ index 3fb384314e85c4004f78a04f601db0e28c04f509..d0a7ae55ae3cc6778e624ef5c86409b0
  import MoveOrJoinOffer from "./MoveOrJoinOffer.vue";
  import FavoriteMenuBtn from "./PlayerControlBtn/FavoriteMenuBtn.vue";
 diff --git a/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue b/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
-index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dda4b549d1 100644
+index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..42a3c9554547571bbb97fe1dda5badb3445ec938 100644
 --- a/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerBarGroupControl.vue
-@@ -29,38 +29,35 @@
+@@ -1,5 +1,5 @@
+ <template>
+-  <template v-if="player && canEditGroup">
++  <template v-if="navigation || canEditGroup">
+     <Teleport to="body">
+       <Transition
+         enter-active-class="transition-opacity duration-200"
+@@ -29,42 +29,41 @@
          <Button
            data-player-group-trigger
            variant="ghost"
@@ -323,6 +385,7 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dd
 -              ? 'size-11 rounded-full me-3'
 -              : 'player-bar-action player-bar-group-button h-20 w-[72px]',
 -          ]"
++          :disabled="!canEditGroup"
 +          :class="
 +            navigation
 +              ? 'player-control-button mobile-navigation-item min-w-0 flex-1 px-1'
@@ -331,7 +394,8 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dd
            :data-active="open"
            :data-suppress-hover="suppressHover"
            :aria-label="groupMembersLabel"
-           data-tour="player_group"
+-          data-tour="player_group"
++          :data-tour="canEditGroup ? 'player_group' : undefined"
            @pointerenter="onPointerEnter"
          >
 -          <span v-if="floating" class="inline-flex">
@@ -371,7 +435,12 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dd
          </Button>
        </PopoverTrigger>
 
-@@ -123,13 +120,12 @@ import { store } from "@/plugins/store";
+       <PopoverContent
++        v-if="player && canEditGroup"
+         data-player-panel
+         side="top"
+         align="end"
+@@ -123,13 +122,12 @@ import { store } from "@/plugins/store";
  import { computed, ref, watch } from "vue";
  import PlayerGroupPanel from "./PlayerGroupPanel.vue";
 
@@ -388,10 +457,27 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dd
    },
  );
 
-@@ -201,6 +197,13 @@ watch(
+@@ -153,8 +151,10 @@ const memberCountLabel = computed(
+ );
+ // the spoken label has to contain the button's visible text, so it leads with
+ // the purpose and keeps the member count; reka-ui names the panel after it too
+-const groupMembersLabel = computed(
+-  () => `${$t("tooltip.group_members")}: ${memberCountLabel.value}`,
++const groupMembersLabel = computed(() =>
++  player.value
++    ? `${$t("tooltip.group_members")}: ${memberCountLabel.value}`
++    : $t("tooltip.group_members"),
+ );
+ const groupMembers = computed(() => {
+   if (!player.value) return [];
+@@ -201,6 +201,17 @@ watch(
    () => handleOpenChange(false),
  );
 
++watch(canEditGroup, (editable) => {
++  if (!editable) handleOpenChange(false);
++});
++
 +watch(
 +  () => store.showPlayersMenu,
 +  (show) => {
@@ -402,10 +488,11 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..36603c133af630f7d22cb41e594162dd
  watch(filterOptions, () => {
    if (
      filter.value !== "all" &&
-@@ -211,6 +214,7 @@ watch(filterOptions, () => {
+@@ -211,6 +222,8 @@ watch(filterOptions, () => {
  });
 
  function handleOpenChange(value: boolean) {
++  if (value && !canEditGroup.value) return;
 +  if (props.navigation && value) store.showPlayersMenu = false;
    open.value = value;
    if (!value) filter.value = "all";
@@ -1032,11 +1119,12 @@ index 0000000000000000000000000000000000000000..9b6ec1dc1b025857f822a4c93cd2f2b9
 +}
 +</script>
 diff --git a/tests/components/BottomNavigation.test.ts b/tests/components/BottomNavigation.test.ts
-index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a9a60ea2f 100644
+index 855345c59e2021842bb05c2b25653809716128ae..efa6db76b043f2425fe412eebb7997807908d180 100644
 --- a/tests/components/BottomNavigation.test.ts
 +++ b/tests/components/BottomNavigation.test.ts
-@@ -1,6 +1,11 @@
+@@ -1,6 +1,12 @@
  import BottomNavigation from "@/components/navigation/BottomNavigation.vue";
++import navigationSource from "@/components/navigation/BottomNavigation.vue?raw";
  import { useCommandCenter } from "@/composables/useCommandCenter";
 -import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
 +import {
@@ -1048,7 +1136,7 @@ index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a
  import { afterEach, describe, expect, it, vi } from "vitest";
 
  const { routeState, mockRouterPush, mockEmit } = vi.hoisted(() => ({
-@@ -20,13 +25,25 @@ vi.mock("@/plugins/eventbus", () => ({
+@@ -20,13 +26,25 @@ vi.mock("@/plugins/eventbus", () => ({
 
  vi.mock("@/plugins/i18n", () => ({ $t: (key: string) => key }));
 
@@ -1075,16 +1163,21 @@ index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a
  });
 
  const { store } = await import("@/plugins/store");
-@@ -43,7 +60,7 @@ function itemNamed(wrapper: VueWrapper, name: string) {
- function mountNavigation() {
+@@ -40,10 +58,11 @@ function itemNamed(wrapper: VueWrapper, name: string) {
+     .find((button) => button.attributes("aria-label") === name)!;
+ }
+
+-function mountNavigation() {
++function mountNavigation(attachTo?: HTMLElement) {
    return mount(BottomNavigation, {
++    attachTo,
      global: {
 -      stubs: { PlayerBarPlayerButton: true },
-+      stubs: { PlayerBarPlayerButton: true, Teleport: true },
++      stubs: { Teleport: true },
        mocks: { $t: (key: string) => key },
      },
    });
-@@ -51,6 +68,7 @@ function mountNavigation() {
+@@ -51,6 +70,7 @@ function mountNavigation() {
 
  afterEach(() => {
    routeState.name = "discover";
@@ -1092,34 +1185,43 @@ index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a
    store.showPlayersMenu = false;
    // the command center is app-wide singleton state
    useCommandCenter().close();
-@@ -58,6 +76,49 @@ afterEach(() => {
+@@ -58,15 +78,140 @@ afterEach(() => {
  });
 
  describe("BottomNavigation", () => {
-+  it("puts grouping between Discover and the speaker only when editable", async () => {
-+    const wrapper = mountNavigation();
+-  it("puts search at the end, past the player", () => {
++  it("keeps Group between Discover and the speaker as eligibility changes", async () => {
+     const wrapper = mountNavigation();
 +    const player = {
 +      player_id: "kitchen",
++      name: "Kitchen",
 +      group_members: ["kitchen", "office"],
 +      editable: false,
 +    };
 +    Object.assign(store, { activePlayer: player });
 +    await wrapper.vm.$nextTick();
-+    expect(wrapper.find("[data-player-group-trigger]").exists()).toBe(false);
++    const group = wrapper.get("[data-player-group-trigger]");
++    expect(group.attributes("disabled")).toBeDefined();
++    expect(group.attributes("data-tour")).toBeUndefined();
++    await group.trigger("click");
++    expect(group.attributes("aria-expanded")).toBe("false");
 +
 +    Object.assign(store, { activePlayer: { ...player, editable: true } });
 +    await wrapper.vm.$nextTick();
-+    const order = wrapper
-+      .findAll("button, player-bar-player-button-stub")
-+      .map((element) => element.attributes("aria-label") ?? "player");
+     const order = wrapper
+-      .findAll("button, player-bar-player-button-stub")
+-      .map((element) => element.attributes("aria-label") ?? "player");
++      .findAll("button.mobile-navigation-item")
++      .map((element) => element.attributes("aria-label"));
 +    expect(order).toEqual([
 +      "menu",
 +      "discover",
 +      "tooltip.group_members: 2 players",
-+      "player",
++      "tooltip.select_player: Kitchen",
 +      "search",
 +    ]);
-+    const group = wrapper.get("[data-player-group-trigger]");
++    expect(group.attributes("disabled")).toBeUndefined();
++    expect(group.attributes("data-tour")).toBe("player_group");
 +    expect(group.get(".mobile-navigation-label").text()).toBe(
 +      "player_type.group",
 +    );
@@ -1128,20 +1230,106 @@ index 855345c59e2021842bb05c2b25653809716128ae..eb30ca98394e396ea1ccbb4d61269e8a
 +    await wrapper.vm.$nextTick();
 +    expect(group.get("[data-player-group-count]").text()).toBe("3");
 +
-+    store.showPlayersMenu = true;
++    await wrapper.get("#player-select-button").trigger("click");
 +    await wrapper.vm.$nextTick();
 +    await group.trigger("click", { button: 0, ctrlKey: false });
 +    await flushPromises();
 +    expect(store.showPlayersMenu).toBe(false);
 +    expect(group.attributes("aria-expanded")).toBe("true");
-+    store.showPlayersMenu = true;
++    await wrapper.get("#player-select-button").trigger("click");
 +    await flushPromises();
 +    expect(group.attributes("aria-expanded")).toBe("false");
 +  });
 +
-   it("puts search at the end, past the player", () => {
++  it("closes an open group when the same speaker loses grouping", async () => {
++    const player = {
++      player_id: "office",
++      name: "Office",
++      group_members: ["office"],
++      editable: true,
++    };
++    Object.assign(store, { activePlayer: player });
++    const wrapper = mountNavigation();
++    const group = wrapper.get("[data-player-group-trigger]");
++    await group.trigger("click", { button: 0, ctrlKey: false });
++    await flushPromises();
++    expect(group.attributes("aria-expanded")).toBe("true");
++    Object.assign(store, { activePlayer: { ...player, editable: false } });
++    await flushPromises();
++    expect(group.attributes("aria-expanded")).toBe("false");
++    expect(group.attributes("disabled")).toBeDefined();
++    expect(wrapper.find("[data-player-group-backdrop]").exists()).toBe(false);
++    Object.assign(store, { activePlayer: player });
++    await flushPromises();
++    expect(group.attributes("aria-expanded")).toBe("false");
++    expect(group.attributes("disabled")).toBeUndefined();
++  });
+
+-    expect(order).toEqual(["menu", "discover", "player", "search"]);
++  it("reserves the disabled Group slot before a player is selected", () => {
++    const wrapper = mountNavigation();
++    const order = wrapper
++      .findAll("button.mobile-navigation-item")
++      .map((element) => element.attributes("aria-label"));
++
++    expect(order).toEqual([
++      "menu",
++      "discover",
++      "tooltip.group_members",
++      "tooltip.select_player: no_player",
++      "search",
++    ]);
++    expect(
++      wrapper.get("[data-player-group-trigger]").attributes("disabled"),
++    ).toBeDefined();
+   });
+
++  it.each([320, 360, 480])(
++    "keeps five shrinkable, full-height controls with compact icons at %ipx",
++    (width) => {
++      const { happyDOM } = window as unknown as {
++        happyDOM: { setViewport: (viewport: { width: number }) => void };
++      };
++      const originalWidth = window.innerWidth;
++      const style = document.createElement("style");
++      style.textContent = navigationSource.match(
++        /<style>([\s\S]*?)<\/style>/,
++      )![1];
++      const host = document.createElement("div");
++      host.style.setProperty("--mobile-navigation-item-height", "72px");
++      try {
++        happyDOM.setViewport({ width });
++        document.head.appendChild(style);
++        document.body.appendChild(host);
++        Object.assign(store, {
++          activePlayer: {
++            name: "A speaker with a very long display name",
++            group_members: [],
++            editable: false,
++          },
++        });
++        const wrapper = mountNavigation(host);
++        const buttons = wrapper.findAll("button.mobile-navigation-item");
++        expect(buttons).toHaveLength(5);
++        for (const button of buttons) {
++          expect(button.classes()).toEqual(
++            expect.arrayContaining(["min-w-0", "flex-1"]),
++          );
++          expect(getComputedStyle(button.element).height).toBe("72px");
++          const icon = getComputedStyle(button.get("svg").element);
++          expect([icon.width, icon.height]).toEqual(["24px", "24px"]);
++        }
++      } finally {
++        host.remove();
++        style.remove();
++        happyDOM.setViewport({ width: originalWidth });
++      }
++    },
++  );
++
+   it("names the icon-only ends without printing a label", () => {
      const wrapper = mountNavigation();
-     const order = wrapper
+     // both keep an accessible name; only the middle items show text
 diff --git a/tests/composables/playbackLibrary.test.ts b/tests/composables/playbackLibrary.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6b9ee613cc51579ea1ebdaf607ce4a5d05f2c17

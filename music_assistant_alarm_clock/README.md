@@ -1,5 +1,12 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.18 — Compact mobile footer
+
+The five footer buttons share the width evenly. On screens up to 480px wide,
+the icons and side padding are smaller while the tap targets stay full height.
+**Group** stays between Discover and the speaker and is greyed out when
+grouping is unavailable. Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.17 — Mobile group controls
 
 On mobile, tap **Group** between **Discover** and the selected speaker to
