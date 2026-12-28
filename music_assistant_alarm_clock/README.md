@@ -1,5 +1,18 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.16 — Family Guard playback and mini-player fixes
+
+Turning on Family Guard keeps clean audio playing, including during a
+continuous stream or crossfade. If the current track is explicit, the
+player skips it. If a blocked track has already reached the player or
+mixer, Music Assistant clears it and resumes the clean track at its
+current position.
+
+The baby and **E** buttons stay above the mini-player artwork when their
+state changes. This release pins server `117c3b345` and includes the `.15`
+recording marks and `.14` Plexamp fix. Updating restarts Music Assistant
+and interrupts playback.
+
 ## 2.11.1-alarmclock.15 — Family Guard and explicit track marking
 
 In the mini player and fullscreen player, the crossed-out baby means Family

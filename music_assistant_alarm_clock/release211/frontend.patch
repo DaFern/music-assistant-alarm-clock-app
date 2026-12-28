@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..e55e8a9ca034fb4928c0db172c12d6515a1ef7d2 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..b627d3974e3bf5acb3c639634ee1482005a5096a 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..e55e8a9ca034fb4928c0db172c12d651
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -386,7 +386,7 @@ index 0000000000000000000000000000000000000000..68f1d6d948862b2d2a6516e9c70c897c
 +}
 +</script>
 diff --git a/src/layouts/default/PlayerOSD/PlayerControls.vue b/src/layouts/default/PlayerOSD/PlayerControls.vue
-index f9a268790a840850c7979e8a9bed6859ff544738..b007f228f36a7fb2aee17894be617a04ff69ce5a 100644
+index f9a268790a840850c7979e8a9bed6859ff544738..a15a38e5a84a0294ae0ac0a1eee506fe2a1bc053 100644
 --- a/src/layouts/default/PlayerOSD/PlayerControls.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerControls.vue
 @@ -1,5 +1,6 @@
@@ -413,6 +413,19 @@ index f9a268790a840850c7979e8a9bed6859ff544738..b007f228f36a7fb2aee17894be617a04
  import NextBtn from "./PlayerControlBtn/NextBtn.vue";
  import PlayBtn from "./PlayerControlBtn/PlayBtn.vue";
  import PreviousBtn from "./PlayerControlBtn/PreviousBtn.vue";
+@@ -119,6 +123,12 @@ const { showSkip } = useSkipControls();
+ </script>
+
+ <style>
++/* Keep the row above the positioned artwork tint even when an active
++   button finishes fading to opacity 1 and loses its own stacking context. */
++.mediacontrols-mobile-container .player-controls {
++  position: relative;
++  z-index: 1;
++}
+ .player-controls {
+   display: flex;
+   justify-content: center;
 diff --git a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf432ee95152 100644
 --- a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
@@ -1577,19 +1590,32 @@ index 0000000000000000000000000000000000000000..4d8441373f1125b080f087e4111bc419
 +});
 diff --git a/tests/layouts/FamilyModeBtn.test.ts b/tests/layouts/FamilyModeBtn.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7480110a4ff003ed8774ac465109ec58e0e7acfd
+index 0000000000000000000000000000000000000000..df1e461d77cce6d1738276b8493cc234e078a777
 --- /dev/null
 +++ b/tests/layouts/FamilyModeBtn.test.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,187 @@
++// @vitest-environment happy-dom
 +import { flushPromises, mount } from "@vue/test-utils";
 +import { nextTick } from "vue";
 +import { describe, expect, it, vi } from "vitest";
 +import ExplicitBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue";
 +import FamilyModeBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue";
++import PlayerControls from "@/layouts/default/PlayerOSD/PlayerControls.vue";
++import controlsSource from "@/layouts/default/PlayerOSD/PlayerControls.vue?raw";
 +import api from "@/plugins/api";
 +import { store } from "@/plugins/store";
 +import { playerQueue } from "../fixtures/playerQueue";
 +import { queueItem } from "../fixtures/queueItem";
++import { styleBlocks } from "../styles/cascade";
++
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/PlayBtn.vue", () => ({
++  default: { template: "<button />" },
++}));
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/PreviousBtn.vue", () => ({ default: {} }));
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue", () => ({ default: {} }));
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/ShuffleBtn.vue", () => ({ default: {} }));
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue", () => ({ default: {} }));
++vi.mock("@/layouts/default/PlayerOSD/PlayerControlBtn/SkipBtn.vue", () => ({ default: {} }));
 +
 +vi.mock("@/plugins/api", () => ({
 +  default: { queues: {}, sendCommand: vi.fn() },
@@ -1601,6 +1627,49 @@ index 0000000000000000000000000000000000000000..7480110a4ff003ed8774ac465109ec58
 +});
 +
 +describe("Family Mode", () => {
++  it("keeps both mini-player indicators above the artwork after the fade", async () => {
++    const styles = document.createElement("style");
++    styles.textContent = styleBlocks(controlsSource).join("\n");
++    document.head.appendChild(styles);
++    const bar = document.createElement("div");
++    bar.className = "mediacontrols-mobile-container";
++    bar.innerHTML = '<div style="position:absolute;z-index:0"></div>';
++    document.body.appendChild(bar);
++    const wrapper = mount(PlayerControls, {
++      attachTo: bar,
++      props: { visibleComponents: { play: { isVisible: true } } },
++    });
++    try {
++      for (const active of [false, true, false]) {
++        Object.assign(store, {
++          activePlayerQueue: playerQueue({
++            current_item: queueItem(),
++            extra_attributes: {
++              family_mode: active,
++              current_explicit: active ? "manual" : "unmarked",
++            },
++          }),
++        });
++        await nextTick();
++        const row = wrapper.get(".player-controls");
++        const buttons = row.findAll("button[aria-pressed]");
++        expect(buttons.map((button) => button.attributes("aria-pressed"))).toEqual([
++          String(active),
++          String(active),
++        ]);
++        expect(row.find(active ? ".guard-on" : ".guard-off").exists()).toBe(true);
++        expect(row.get("rect").attributes("fill")).toBe(active ? "#dc2626" : "none");
++        const layer = getComputedStyle(row.element);
++        expect(layer.position).toBe("relative");
++        expect(Number(layer.zIndex)).toBeGreaterThan(0);
++      }
++    } finally {
++      wrapper.unmount();
++      styles.remove();
++      bar.remove();
++    }
++  });
++
 +  it("follows the server queue, including a player switch and a failed request", async () => {
 +    const car = playerQueue({ queue_id: "car", is_dynamic: true });
 +    Object.assign(store, { activePlayerQueue: car });

@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "b35006ee443cfd412db421b7a729666d4659526c",
+  "server": "117c3b3456e072f26ee9a27402940ab2fd85dfce",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -44,7 +44,7 @@
     },
     "music_assistant/controllers/player_queues/controller.py": {
       "before": "fa7846c19e967760ba66d013d449d96ce45d38a995533cd2cd9d8f6a63054a44",
-      "after": "6d84e67f3ae4f82dd56bb14e6fe25a744c90bb8d00fcd01e3760ada0ac21d3a1"
+      "after": "ee883bd4e3e50a842ff8bcc72872363fbf6753bf9cffbec0216c8356f51828da"
     },
     "music_assistant/controllers/player_queues/helpers.py": {
       "before": "3d42ec931db1b2272176c305ab90c6f81fc1cb2dc7d3c2f2b04316304d139b64",
@@ -92,11 +92,11 @@
     },
     "music_assistant/controllers/streams/audio.py": {
       "before": "77e762272762779ae1372cce5093ad5174bcc4e8788ef5a7c3614acd52cee02a",
-      "after": "0a8971eddb0f54e57394f617283a2af6142b57becae04c9adfb0d6f509dd69b4"
+      "after": "d05ffffaf69771a8186376fc1fde47881ae7dc9197908f4aa3137728a63f13e0"
     },
     "music_assistant/controllers/streams/controller.py": {
       "before": "546d882be4a0278f033dfaa55f7f74512952289e4d98c3cf3700dc115934f7bd",
-      "after": "dd6aefbe90d90864593114e62d5ac734ec1d7153be11136a5a841d42c9555e43"
+      "after": "30659aff5f3baa527128673194747f809716268dccb5700ee8b47191e5097f1e"
     },
     "music_assistant/controllers/streams/source_selection.py": {
       "before": "fdeb35e67b810a487095fb23e3730d48f2279e068672da1a794a6263286832dc",
@@ -208,7 +208,7 @@
     }
   },
   "plex_cases_sha256": "62c01325bdfc2085d942fd3935b60d5fd44761b6b56914f31743e9a3c0600e14",
-  "patch_sha256": "5ca3bfee255993a8de9ef824e8ca8858022b67dbdf2549c94ddad2ad88f220f8",
+  "patch_sha256": "4bd9bbe54be3369d98428d9fa42516dbcc5dd838082c842d5f8051a00e4fb4de",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

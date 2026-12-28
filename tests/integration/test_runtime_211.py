@@ -46,7 +46,14 @@ class RuntimeTests(IsolatedAsyncioTestCase):
             ctrl.signal_update(key)
             self.assertEqual(queue.extra_attributes["current_explicit"], "unmarked")
         car, home = ctrl._queue_data.values()
-        car.queue.extra_attributes["family_mode"] = True
+        car.queue.flow_mode = car.queue.crossfade_enabled = True
+        car.queue.index_in_buffer = 0
+        car.queue.next_item = car.items[1]
+        ctrl.release_unneeded_audio = Mock()
+        await ctrl.set_family_mode("car", True)
+        ctrl._handle_stop.assert_not_awaited()
+        ctrl._play_index.assert_not_awaited()
+        self.assertTrue(car.queue.to_dict()["extra_attributes"]["family_mode"])
         await ctrl.mark_explicit("home", home.items[0].queue_item_id, True)
         ctrl._handle_stop.assert_awaited_once_with("car", keep_sleep_timer=True)
         ctrl._play_index.assert_awaited_once_with("car", car.items[1].queue_item_id, 0, False)
