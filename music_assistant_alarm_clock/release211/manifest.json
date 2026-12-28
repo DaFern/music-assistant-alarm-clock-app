@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "0b04234f317dd3a63426d069f9d723a6b210dda6",
+  "server": "727c896a31108a039b83c8bfd3b675787b412634",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -101,6 +101,18 @@
     "music_assistant/controllers/streams/source_selection.py": {
       "before": "fdeb35e67b810a487095fb23e3730d48f2279e068672da1a794a6263286832dc",
       "after": "f18c28b64806d33be5ac761000a65422b987b5c282676c73f7094cbfe2e4ddcb"
+    },
+    "music_assistant/controllers/webserver/auth.py": {
+      "before": "39b49d94e5543fb53507871ef055707b1cf1f5314eb9d32e8be7e5ba8c78e7dc",
+      "after": "463a656850a641f45a74073d0aadf8a3951c1664b9de0363ad7250b279fbd7aa"
+    },
+    "music_assistant/controllers/webserver/controller.py": {
+      "before": "8e9cc9ffb5e140d4922dbce4089c00ff4c8e31de57ca8c3204754d3fa7262579",
+      "after": "0c4d4163916a5b9149eaa1bc951153134ac2ee500141ddf0d2918c5b0624c46b"
+    },
+    "music_assistant/controllers/webserver/helpers/tv_login.py": {
+      "before": null,
+      "after": "9b5d07b21b30958b19160cd13a08923da37a9dee959fd88cc80cc93878718486"
     },
     "music_assistant/helpers/family_mode.py": {
       "before": null,
@@ -216,7 +228,7 @@
     }
   },
   "plex_cases_sha256": "62c01325bdfc2085d942fd3935b60d5fd44761b6b56914f31743e9a3c0600e14",
-  "patch_sha256": "a17be042ba04635c921c420e6bc1d906244ea56dfb23b3d2f18e6dc75cb7ec95",
+  "patch_sha256": "e8f3848f08a66b43f1441af5a974ac0976c03e9d5ed8ff944b51a67fbef9ea78",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

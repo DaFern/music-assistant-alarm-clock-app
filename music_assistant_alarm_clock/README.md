@@ -1,5 +1,16 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.23 — MA Family TV sign-in
+
+In the updated MA Family Android TV app, connect directly to Music Assistant
+and choose **Sign in with your phone**. Scan the QR code with a phone on the
+same network, sign in with Home Assistant and check the account shown.
+Approve only if the six-digit number matches the one on your TV.
+
+The code expires after three minutes. Only the TV connection that requested
+it can collect the session, once. Updating Music Assistant restarts the app
+and interrupts playback.
+
 ## 2.11.1-alarmclock.22 — Plexamp Now Playing diagnostic
 
 For two minutes after a verified private playback request, Plex Connect checks
