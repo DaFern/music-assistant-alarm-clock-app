@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "117c3b3456e072f26ee9a27402940ab2fd85dfce",
+  "server": "e22c763de9386614955fb11178a448db882b787f",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -44,7 +44,7 @@
     },
     "music_assistant/controllers/player_queues/controller.py": {
       "before": "fa7846c19e967760ba66d013d449d96ce45d38a995533cd2cd9d8f6a63054a44",
-      "after": "ee883bd4e3e50a842ff8bcc72872363fbf6753bf9cffbec0216c8356f51828da"
+      "after": "0a32ace82f219215189d7edc3363890598cb8f22001f0b7c7a2651033951052e"
     },
     "music_assistant/controllers/player_queues/helpers.py": {
       "before": "3d42ec931db1b2272176c305ab90c6f81fc1cb2dc7d3c2f2b04316304d139b64",
@@ -104,7 +104,7 @@
     },
     "music_assistant/helpers/family_mode.py": {
       "before": null,
-      "after": "a8a881579ca969d7d9b13e8019e4a8bf55742326d1c50da55ab5d5048268d805"
+      "after": "ef18efce6e54a51a49ddf5d4be0452be44c61dd5c919d60e250c003ade34bfdd"
     },
     "music_assistant/helpers/one_shot_briefing.py": {
       "before": null,
@@ -205,10 +205,18 @@
     "music_assistant/translations/en.json": {
       "before": "7e0a0f4e8fadffe5da2ebd27e81a2dde2b61d7fda93b8e27d145d183c896d4f3",
       "after": "711c9d0a875f4f3f8dfee13d207d2a25d47367ffadded4ba1970913cd4f064de"
+    },
+    "music_assistant/controllers/music/media/albums.py": {
+      "before": "c6d644e803fdb5ff42867015b7f23bba76b36fb642110d546803e6727bbb8942",
+      "after": "0d801147aeb13812428efffbb88a7cbb6d2383b2c48304e7b2ef325cbabd446b"
+    },
+    "music_assistant/controllers/music/media/playlists.py": {
+      "before": "add4fd86fbfc82a88383f9f6ccca84a21f8c908bd1e4cb35d608cb45992c0f3f",
+      "after": "ae97b2b02da53f22749e3d77dc83de1e3e4615c0674ca385856277056b070201"
     }
   },
   "plex_cases_sha256": "62c01325bdfc2085d942fd3935b60d5fd44761b6b56914f31743e9a3c0600e14",
-  "patch_sha256": "4bd9bbe54be3369d98428d9fa42516dbcc5dd838082c842d5f8051a00e4fb4de",
+  "patch_sha256": "a0926544bee901294fd34dd13bf9bf72104a8463bc0c367b06bf600d505bf7f2",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",

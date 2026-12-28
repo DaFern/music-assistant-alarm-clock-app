@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..ddfef44620c65ca1b259f6402b9f3e10809bb471 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..8783d79b96a0d09046ffa639de5f5efd6d191af3 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,10 +7,435 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..ddfef44620c65ca1b259f6402b9f3e10
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family3.footer2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family4.footer2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
+diff --git a/src/components/ExplicitChip.vue b/src/components/ExplicitChip.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..be7a7bf315f51249e2d0ea6b0339f8b59e54f936
+--- /dev/null
++++ b/src/components/ExplicitChip.vue
+@@ -0,0 +1,27 @@
++<template>
++  <span class="explicit-chip">{{ $t("tooltip.explicit") }}</span>
++</template>
++
++<script setup lang="ts">
++import { $t } from "@/plugins/i18n";
++</script>
++
++<style scoped>
++.explicit-chip {
++  display: inline-flex;
++  flex: none;
++  margin-inline-start: 5px;
++  padding: 1px 5px;
++  border-radius: 5px;
++  background: #d83c21;
++  color: white;
++  vertical-align: middle;
++  font-family: inherit;
++  font-size: 11px;
++  font-weight: 600;
++  line-height: 15px;
++  letter-spacing: normal;
++  text-transform: none;
++  white-space: nowrap;
++}
++</style>
+diff --git a/src/components/ExplicitGlyph.vue b/src/components/ExplicitGlyph.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..834b5f701cea6eb93bf4ed57e10cb6fe01e5de06
+--- /dev/null
++++ b/src/components/ExplicitGlyph.vue
+@@ -0,0 +1,21 @@
++<template>
++  <svg viewBox="0 0 24 24" aria-hidden="true">
++    <rect
++      x="2" y="2" width="20" height="20" rx="4"
++      :fill="marked ? '#dc2626' : 'none'"
++      :stroke="marked ? '#dc2626' : 'currentColor'"
++      stroke-width="2"
++    />
++    <path
++      d="M16 6.5H9v11h7M9 12h6"
++      fill="none"
++      :stroke="marked ? 'white' : 'currentColor'"
++      stroke-width="2.5"
++      stroke-linejoin="round"
++    />
++  </svg>
++</template>
++
++<script setup lang="ts">
++defineProps<{ marked: boolean }>();
++</script>
+diff --git a/src/components/ListviewItem.vue b/src/components/ListviewItem.vue
+index 949e2f1be33214b14923e0a7d94847196f7c74cb..d74f4474c98b7545eed51e40f0240849602470e0 100644
+--- a/src/components/ListviewItem.vue
++++ b/src/components/ListviewItem.vue
+@@ -150,7 +150,7 @@
+     <!-- title -->
+     <template #title>
+       <!-- also names the selection checkbox -->
+-      <span :id="titleId">
++      <span :id="titleId" :class="{ 'flex min-w-0 items-center': item.media_type === MediaType.TRACK }">
+         <ListviewItemTitle
+           :display-name="displayName"
+           :item="item"
+@@ -297,17 +297,17 @@
+       <!-- favorite (heart) icon -->
+       <div
+         v-if="
+-          getBreakpointValue('bp3') &&
++          (item.media_type === MediaType.TRACK || (getBreakpointValue('bp3') && !$vuetify.display.mobile)) &&
+           canHoldFavorite(item) &&
+           showFavorite &&
+           canEditLibrary &&
+-          item.media_type != MediaType.COLLECTION &&
+-          !$vuetify.display.mobile
++          item.media_type != MediaType.COLLECTION
+         "
+         class="favorite-button-wrapper flex items-center"
+       >
+         <FavouriteButton :item="item" />
+       </div>
++      <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" control />
+
+       <!-- touch devices: play button on the right, just left of the ⋮ menu, so
+            tapping the album art never triggers (possibly remote) playback -->
+@@ -337,6 +337,7 @@
+ <script setup lang="ts">
+ import ArtworkSpinner from "@/components/ArtworkSpinner.vue";
+ import FavouriteButton from "@/components/FavoriteButton.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import ListItem from "@/components/ListItem.vue";
+ import NowPlayingBadge from "@/components/NowPlayingBadge.vue";
+ import { podcastEpisodeNumber } from "@/components/podcast/podcastEpisodeData";
+@@ -737,6 +738,9 @@ const onPlayClick = function (evt: PointerEvent) {
+ .favorite-button-wrapper {
+   margin-inline: 10px;
+ }
++@media (max-width: 600px) {
++  .favorite-button-wrapper { margin-inline: 2px; }
++}
+
+ .listitem-played-state {
+   display: inline-flex;
+diff --git a/src/components/ListviewItemTitle.vue b/src/components/ListviewItemTitle.vue
+index fbb330dbddb6b595c8ef8f1593f9cadf10fb989d..e00d9b3224de8aba4cd9870f7601d25b641e2f4a 100644
+--- a/src/components/ListviewItemTitle.vue
++++ b/src/components/ListviewItemTitle.vue
+@@ -11,9 +11,10 @@
+     <span v-if="'version' in item && item.version"> ({{ item.version }}) </span>
+     <span v-if="releaseYear"> ({{ releaseYear }}) </span>
+   </span>
+-  <!-- explicit icon -->
++  <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" />
++  <!-- Keep the existing non-track badge. -->
+   <template
+-    v-if="
++    v-else-if="
+       'metadata' in item &&
+       item.metadata &&
+       parseBool(item.metadata.explicit || false)
+@@ -40,6 +41,7 @@
+
+ <script setup lang="ts">
+ import ExplicitIcon from "@/components/icons/ExplicitIcon.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import { parseBool } from "@/helpers/parse";
+ import { getBrowseFolderName, getTrackReleaseYear } from "@/helpers/utils";
+ import {
+diff --git a/src/components/PanelviewItem.vue b/src/components/PanelviewItem.vue
+index c2ae80b48f7f11db7aa1a6989d9d0824fad51021..e71dcdd0719869dd20be9dc56c4cb4489135c015 100644
+--- a/src/components/PanelviewItem.vue
++++ b/src/components/PanelviewItem.vue
+@@ -21,6 +21,7 @@
+         >
+           <ExplicitIcon
+             v-if="
++              item.media_type !== MediaType.TRACK &&
+               'metadata' in item && parseBool(item.metadata.explicit || false)
+             "
+             class="size-[30px] shrink-0 scale-90 [&_text]:fill-background"
+@@ -65,6 +66,7 @@
+             "
+             :item="item"
+           />
++          <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" control />
+           <v-spacer />
+           <MAButton
+             variant="list"
+@@ -83,12 +85,14 @@ import MAButton from "@/components/Button.vue";
+ import EditorialMediaCard from "@/components/discover/EditorialMediaCard.vue";
+ import FavouriteButton from "@/components/FavoriteButton.vue";
+ import ExplicitIcon from "@/components/icons/ExplicitIcon.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import { isDark } from "@/composables/useThemePreference";
+ import { canHoldFavorite } from "@/helpers/favorites";
+ import { handleMenuBtnClick } from "@/helpers/media_item_actions";
+ import { parseBool } from "@/helpers/parse";
+ import {
+   ContentType,
++  MediaType,
+   SortDirection,
+   SortField,
+   Scope,
+diff --git a/src/components/TrackExplicit.vue b/src/components/TrackExplicit.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..8041f96cfa198437b8b4dda2d87030587064286a
+--- /dev/null
++++ b/src/components/TrackExplicit.vue
+@@ -0,0 +1,51 @@
++<template>
++  <template v-if="item.media_type === MediaType.TRACK">
++    <button
++      v-if="control"
++      type="button"
++      class="track-explicit"
++      :aria-label="`${label}: ${item.name}`"
++      :title="label"
++      :aria-pressed="marked"
++      :aria-disabled="!editable"
++      @pointerdown.stop
++      @touchstart.stop
++      @keydown.stop
++      @click.stop="toggle"
++    >
++      <ExplicitGlyph :marked="marked" />
++    </button>
++    <ExplicitChip v-else-if="marked" />
++  </template>
++</template>
++
++<script setup lang="ts">
++import { computed } from "vue";
++import ExplicitGlyph from "@/components/ExplicitGlyph.vue";
++import ExplicitChip from "@/components/ExplicitChip.vue";
++import { useTrackRating } from "@/composables/useTrackRating";
++import { MediaType, type MediaItemTypeOrItemMapping } from "@/plugins/api/interfaces";
++import { $t } from "@/plugins/i18n";
++
++const props = defineProps<{ item: MediaItemTypeOrItemMapping; control?: boolean }>();
++const { status, marked, editable, toggle } = useTrackRating(() => props.item);
++const label = computed(() => {
++  if (status.value === "detected") return $t("explicit_detected");
++  if (!editable.value) return $t("tooltip.explicit");
++  return $t(marked.value ? "explicit_undo" : "explicit_mark");
++});
++</script>
++
++<style scoped>
++.track-explicit {
++  display: inline-grid;
++  flex: none;
++  place-items: center;
++  width: 32px;
++  height: 40px;
++  cursor: pointer;
++}
++.track-explicit[aria-disabled="true"] { cursor: default; }
++.track-explicit[aria-pressed="false"] { opacity: 0.7; }
++.track-explicit svg { width: 20px; height: 20px; }
++</style>
+diff --git a/src/components/artist/ArtistTopTracksRow.vue b/src/components/artist/ArtistTopTracksRow.vue
+index 61d33c56562be74cd60def59804f596e6b6a7759..9101e145d406d9b6a741e6486002d61cc3587e91 100644
+--- a/src/components/artist/ArtistTopTracksRow.vue
++++ b/src/components/artist/ArtistTopTracksRow.vue
+@@ -71,20 +71,19 @@
+               />
+             </span>
+             <span class="artist-top-tracks__text">
+-              <span class="artist-top-tracks__name">
+-                {{ track.name }}
+-                <span v-if="track.version" class="artist-top-tracks__version"
+-                  >({{ track.version }})</span
+-                >
++              <span class="flex min-w-0 items-center">
++                <span class="artist-top-tracks__name">
++                  {{ track.name }}
++                  <span v-if="track.version" class="artist-top-tracks__version"
++                    >({{ track.version }})</span
++                  >
++                </span>
++                <TrackExplicit :item="track" />
+               </span>
+               <span class="artist-top-tracks__album">{{
+                 albumLine(track)
+               }}</span>
+             </span>
+-            <ExplicitBadge
+-              v-if="isExplicit(track)"
+-              class="artist-top-tracks__explicit"
+-            />
+             <span v-if="track.duration" class="artist-top-tracks__duration">{{
+               formatDuration(track.duration)
+             }}</span>
+@@ -130,7 +129,7 @@
+ <script setup lang="ts">
+ import ArtworkSpinner from "@/components/ArtworkSpinner.vue";
+ import DetailSectionTitle from "@/components/details/DetailSectionTitle.vue";
+-import ExplicitBadge from "@/components/details/ExplicitBadge.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import type { RowSource, SourceOption } from "@/components/details/rowRegistry";
+ import RowSourceBadge from "@/components/details/RowSourceBadge.vue";
+ import MediaItemThumb from "@/components/MediaItemThumb.vue";
+@@ -147,7 +146,6 @@ import {
+   handleMenuBtnClick,
+   handlePlayBtnClick,
+ } from "@/helpers/media_item_actions";
+-import { parseBool } from "@/helpers/parse";
+ import { formatDuration } from "@/helpers/utils";
+ import {
+   PlaybackState,
+@@ -250,10 +248,6 @@ const albumLine = function (track: Track): string {
+   return year ? `${track.album.name} · ${year}` : track.album.name;
+ };
+
+-const isExplicit = function (track: Track): boolean {
+-  return !!track.metadata && parseBool(track.metadata.explicit || false);
+-};
+-
+ const onTrackClick = function (
+   event: MouseEvent | KeyboardEvent,
+   track: Track,
+@@ -367,9 +361,6 @@ function releaseYear(album?: Album | ItemMapping | null): number | undefined {
+   overflow: hidden;
+   text-overflow: ellipsis;
+ }
+-.artist-top-tracks__explicit {
+-  flex: none;
+-}
+ .artist-top-tracks__duration {
+   font-size: 12px;
+   color: rgba(var(--v-theme-on-surface), 0.6);
+diff --git a/src/components/details/DetailHeroTitle.vue b/src/components/details/DetailHeroTitle.vue
+index 38e4c887ed484e7eebc7d95f930b988f7d18b618..bd0f72b06922e25f2faeeb0ca04440d6357689b6 100644
+--- a/src/components/details/DetailHeroTitle.vue
++++ b/src/components/details/DetailHeroTitle.vue
+@@ -17,8 +17,9 @@
+       <span v-if="version" class="text-[0.6em] tracking-normal text-white/70">
+         ({{ version }})
+       </span>
++      <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" />
+       <ExplicitBadge
+-        v-if="explicit"
++        v-else-if="explicit"
+         class="ml-1.5 align-middle [--explicit-icon-letter:#fff] [--explicit-icon-square:rgba(255,255,255,0.25)]"
+       />
+     </template>
+@@ -27,7 +28,8 @@
+
+ <script setup lang="ts">
+ import ExplicitBadge from "@/components/details/ExplicitBadge.vue";
+-import type { MediaItemType } from "@/plugins/api/interfaces";
++import TrackExplicit from "@/components/TrackExplicit.vue";
++import { MediaType, type MediaItemType } from "@/plugins/api/interfaces";
+ import { computed } from "vue";
+
+ export interface Props {
+diff --git a/src/components/details/MediaRowList.vue b/src/components/details/MediaRowList.vue
+index 3b9cfaf5da2fd7f16664a5b1d4a952553c71b08e..e4f90b1ef8e2a38ee39e31657eabf62bcaabe8af 100644
+--- a/src/components/details/MediaRowList.vue
++++ b/src/components/details/MediaRowList.vue
+@@ -43,11 +43,14 @@
+             />
+           </span>
+           <span class="media-rows__text">
+-            <span class="media-rows__name">
+-              {{ item.name }}
+-              <span v-if="item.version" class="media-rows__version"
+-                >({{ item.version }})</span
+-              >
++            <span class="flex min-w-0 items-center">
++              <span class="media-rows__name">
++                {{ item.name }}
++                <span v-if="item.version" class="media-rows__version"
++                  >({{ item.version }})</span
++                >
++              </span>
++              <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" />
+             </span>
+             <span class="media-rows__subtitle">
+               <span
+@@ -65,7 +68,7 @@
+               </span>
+             </span>
+           </span>
+-          <ExplicitBadge v-if="isExplicit(item)" class="media-rows__explicit" />
++          <ExplicitBadge v-if="item.media_type !== MediaType.TRACK && isExplicit(item)" class="media-rows__explicit" />
+           <span
+             v-if="showSource || $slots.tag"
+             class="media-rows__tag"
+@@ -87,6 +90,7 @@
+             icon-class="size-4.5"
+             class="size-7 rounded-full text-muted-foreground data-[active=true]:text-primary"
+           />
++          <TrackExplicit v-if="item.media_type === MediaType.TRACK" :item="item" control />
+           <RowPlayButton
+             v-if="canPlay(item)"
+             :item="item"
+@@ -123,6 +127,7 @@
+ import DetailSectionTitle from "@/components/details/DetailSectionTitle.vue";
+ import ExplicitBadge from "@/components/details/ExplicitBadge.vue";
+ import FavoriteMenu from "@/components/FavoriteMenu.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import MediaItemThumb from "@/components/MediaItemThumb.vue";
+ import ProviderIcon from "@/components/ProviderIcon.vue";
+ import RowPlayButton from "@/components/RowPlayButton.vue";
+@@ -145,6 +150,7 @@ import { api } from "@/plugins/api";
+ import { getProviderIconDomain, itemIsAvailable } from "@/plugins/api/helpers";
+ import {
+   AlbumType,
++  MediaType,
+   PlaybackState,
+   type ItemMapping,
+   type MediaItemType,
+@@ -415,6 +421,9 @@ function itemDuration(item: RowItem): number | undefined {
+     padding: 0;
+     border-radius: 0;
+   }
++  .media-rows__row:has(.track-explicit) {
++    gap: 5px;
++  }
+   .media-rows__row + .media-rows__row::before {
+     inset-inline: 0;
+   }
+@@ -433,4 +442,7 @@ function itemDuration(item: RowItem): number | undefined {
+     display: none;
+   }
+ }
++@media (max-width: 379px) {
++  .media-rows__row:has(.track-explicit) .media-rows__duration { display: none; }
++}
+ </style>
+diff --git a/src/components/discover/EditorialMediaCard.vue b/src/components/discover/EditorialMediaCard.vue
+index 2389b46b5002c76cf5ee1d69b7336edd6a88d1f7..076fc5eb4a4c028470d82978322226a14a6b7e65 100644
+--- a/src/components/discover/EditorialMediaCard.vue
++++ b/src/components/discover/EditorialMediaCard.vue
+@@ -89,7 +89,11 @@
+         class="ed-card__title"
+         :class="{ 'ed-card__title--playing': isPlaying }"
+       >
+-        {{ displayName }}
++        <span v-if="item.media_type === MediaType.TRACK" class="flex min-w-0 items-center">
++          <span class="truncate">{{ displayName }}</span>
++          <TrackExplicit :item="item" />
++        </span>
++        <template v-else>{{ displayName }}</template>
+       </div>
+       <div class="ed-card__sub">
+         <slot name="subtitle">{{ subtitle }}</slot>
+@@ -110,6 +114,7 @@
+
+ <script setup lang="ts">
+ import ArtworkSpinner from "@/components/ArtworkSpinner.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import {
+   itemArtwork,
+   placeholderArtwork,
 diff --git a/src/components/navigation/BottomNavigation.vue b/src/components/navigation/BottomNavigation.vue
 index 66150248826b8c09ca6ece4d38764f7c548604b1..342259fcd8a0b2319e92c1d2022e66a91f20b43d 100644
 --- a/src/components/navigation/BottomNavigation.vue
@@ -109,6 +534,111 @@ index 66150248826b8c09ca6ece4d38764f7c548604b1..342259fcd8a0b2319e92c1d2022e66a9
  .mobile-navigation-icon {
    display: flex;
    height: 30px;
+diff --git a/src/components/track-table/TrackTableRow.vue b/src/components/track-table/TrackTableRow.vue
+index 3751bb36655f20192542fa567bd916291999bc09..174e26f29336c5395e9c7ecd2562115800d55d31 100644
+--- a/src/components/track-table/TrackTableRow.vue
++++ b/src/components/track-table/TrackTableRow.vue
+@@ -53,7 +53,7 @@
+       <!-- artwork, title and artists -->
+       <div
+         v-else-if="column === 'title'"
+-        class="flex min-w-0 items-center gap-3"
++        class="flex min-w-0 items-center gap-3 max-[379px]:gap-1"
+       >
+         <Checkbox
+           v-if="showCheckboxes && !columns.includes('number')"
+@@ -62,7 +62,10 @@
+           @click.stop
+           @update:model-value="onSelect"
+         />
+-        <div class="relative size-10 shrink-0 overflow-hidden rounded-sm">
++        <div
++          class="relative size-10 shrink-0 overflow-hidden rounded-sm"
++          :class="{ 'max-[379px]:hidden': isTouch && (showCheckboxes || columns.includes('handle')) }"
++        >
+           <MediaItemThumb
+             size="40"
+             :item="isAvailable ? item : undefined"
+@@ -78,10 +81,11 @@
+         </div>
+         <div class="min-w-0">
+           <div
+-            class="truncate text-sm font-medium"
++            class="flex min-w-0 items-center text-sm font-medium"
+             :class="{ 'text-primary': isPlaying }"
+           >
+-            {{ item.name }}
++            <span class="truncate">{{ item.name }}</span>
++            <TrackExplicit :item="item" />
+           </div>
+           <div class="truncate text-sm text-muted-foreground">
+             <TrackTableLinks :targets="artists" route-name="artist" />
+@@ -146,13 +150,15 @@
+       <!-- on hover-capable devices only a favorite shows its heart until the row is hovered -->
+       <div
+         v-else-if="column === 'favorite'"
+-        class="flex justify-center focus-within:opacity-100 group-hover:opacity-100"
+-        :class="{ 'opacity-0': !isTouch && !isFavorite }"
++        class="flex items-center justify-end"
+       >
+         <FavoriteButton
+           v-if="canHoldFavorite(item) && canEditLibrary"
++          class="focus-within:opacity-100 group-hover:opacity-100"
++          :class="{ 'opacity-0': !isTouch && !isFavorite }"
+           :item="item"
+         />
++        <TrackExplicit :item="item" control />
+       </div>
+
+       <div
+@@ -191,6 +197,7 @@
+
+ <script setup lang="ts">
+ import FavoriteButton from "@/components/FavoriteButton.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import MediaItemThumb from "@/components/MediaItemThumb.vue";
+ import NowPlayingBadge from "@/components/NowPlayingBadge.vue";
+ import RowPlayButton from "@/components/RowPlayButton.vue";
+diff --git a/src/components/track-table/trackTableColumns.ts b/src/components/track-table/trackTableColumns.ts
+index 10b1df70b210738c83b89348d81e92feeaf88c71..9eec3cd92536113bf1d123a42cc6ad6693445c21 100644
+--- a/src/components/track-table/trackTableColumns.ts
++++ b/src/components/track-table/trackTableColumns.ts
+@@ -45,7 +45,7 @@ const EXPERT_COLUMNS: OptionalTrackColumn[] = ["sources"];
+ // the listing's title and the menu with the toolbar's right-most button. A
+ // phone keeps the gaps small, so the title has room beside the other columns
+ export const TRACK_TABLE_GRID_CLASS =
+-  "grid items-center gap-x-2 ps-[5px] pe-px sm:gap-x-4";
++  "grid items-center gap-x-2 max-[379px]:gap-x-1 ps-[5px] pe-px sm:gap-x-4";
+
+ // px, matching the rows' h-14
+ export const TRACK_ROW_HEIGHT = 56;
+@@ -60,8 +60,8 @@ const COLUMN_ORDER: TrackColumn[] = [
+   "key",
+   "energy",
+   "sources",
+-  "favorite",
+   "duration",
++  "favorite",
+   "play",
+   "menu",
+ ];
+@@ -71,7 +71,6 @@ const COLUMN_ORDER: TrackColumn[] = [
+ const MIN_TABLE_WIDTH: Partial<Record<TrackColumn, number>> = {
+   album: 600,
+   duration: 480,
+-  favorite: 600,
+   number: 600,
+   // only shown once switched on, so they outrank year; the sources column is
+   // narrow, so it fits before the analysis columns do
+@@ -92,7 +91,7 @@ const COLUMN_WIDTH: Record<TrackColumn, string> = {
+   key: "4rem",
+   energy: "3.5rem",
+   sources: "4.25rem",
+-  favorite: "2rem",
++  favorite: "4rem",
+   duration: "3.5rem",
+   play: "1.75rem",
+   menu: "2.5rem",
 diff --git a/src/composables/playbackLibrary.ts b/src/composables/playbackLibrary.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..56f83e00b4eaf81d26ea5ca6c63c3d260fe8584a
@@ -293,6 +823,175 @@ index 0000000000000000000000000000000000000000..56f83e00b4eaf81d26ea5ca6c63c3d26
 +  });
 +  return { libraryName, diagnostic };
 +});
+diff --git a/src/composables/useTrackRating.ts b/src/composables/useTrackRating.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca961a0cef0844c8d09ef889cbcadc8118621314
+--- /dev/null
++++ b/src/composables/useTrackRating.ts
+@@ -0,0 +1,142 @@
++import { computed, shallowRef, watch } from "vue";
++import api, { ConnectionState } from "@/plugins/api";
++import { EventType, MediaType, Scope, type MediaItemTypeOrItemMapping } from "@/plugins/api/interfaces";
++import { authManager } from "@/plugins/auth";
++import { store } from "@/plugins/store";
++import { parseBool } from "@/helpers/parse";
++
++type Rating = { status: "manual" | "detected" | "unmarked"; revision: string };
++
++function entry(provider: string, id: string) {
++  return { provider, id, refs: 0, rating: shallowRef<Rating>(), pending: shallowRef(false), generation: 0 };
++}
++type Entry = ReturnType<typeof entry>;
++
++// The title, button and duplicate playlist rows share a single request. Only
++// mounted rows stay subscribed, including when a virtual row is recycled.
++const rows = new Map<string, Entry>();
++const queued = new Set<Entry>();
++let unsubscribe: (() => void) | undefined;
++
++function schedule(row: Entry) {
++  row.generation++;
++  if (!queued.size) queueMicrotask(flush);
++  queued.add(row);
++}
++
++function refresh() {
++  for (const row of rows.values()) schedule(row);
++}
++
++function flush() {
++  const groups = new Map<string, Entry[]>();
++  for (const row of queued) {
++    if (!row.refs) continue;
++    const group = groups.get(row.provider) ?? [];
++    group.push(row);
++    groups.set(row.provider, group);
++  }
++  queued.clear();
++  for (const [provider, group] of groups) {
++    for (let i = 0; i < group.length; i += 50) {
++      void load(provider, group.slice(i, i + 50));
++    }
++  }
++}
++
++async function load(provider: string, group: Entry[]) {
++  const generations = group.map((row) => row.generation);
++  let ratings: Record<string, Rating> = {};
++  try {
++    ratings = await api.sendCommand<Record<string, Rating>>(
++      "player_queues/track_ratings",
++      { provider, item_ids: group.map((row) => row.id) },
++      { suppressGlobalError: true },
++    );
++  } catch {
++    // Failed reads must not enable edits. Reconnect will refresh visible rows.
++  }
++  group.forEach((row, i) => {
++    if (row.refs && row.generation === generations[i]) {
++      row.rating.value = ratings?.[row.id];
++    }
++  });
++}
++
++export function useTrackRating(item: () => MediaItemTypeOrItemMapping) {
++  const current = shallowRef<Entry>();
++  const provider = computed(() => {
++    const track = item();
++    if (track.media_type !== MediaType.TRACK) return "";
++    // Some streaming catalogs put a domain on the item and the actual
++    // instance on its mapping. Never choose another account by domain.
++    if (track.provider === "library") return "library";
++    const mappings = "provider_mappings" in track ? track.provider_mappings?.filter(
++      (m) => m.provider_domain === track.provider && m.item_id === track.item_id,
++    ) : undefined;
++    return mappings?.length === 1 ? mappings[0].provider_instance : track.provider;
++  });
++  // The socket's CONNECTED event precedes authentication. Drop old ratings
++  // while disconnected and only request them after the session is ready.
++  const viewer = computed(() => {
++    if (!store.currentUser || api.state.value !== ConnectionState.INITIALIZED ||
++      !authManager.hasScope(Scope.LIBRARY_READ)) return "";
++    return store.currentUser.user_id;
++  });
++  watch(
++    [viewer, provider, () => item().item_id],
++    ([user, source, id], _, cleanup) => {
++      current.value = undefined;
++      if (!user || !source || !id) return;
++      const key = JSON.stringify([user, source, id]);
++      const row = rows.get(key) ?? entry(source, id);
++      current.value = row;
++      if (!row.refs++) {
++        rows.set(key, row);
++        schedule(row);
++      }
++      if (!unsubscribe) {
++        unsubscribe = api.subscribe(EventType.PROVIDER_EVENT, refresh, "family_explicit");
++      }
++      cleanup(() => {
++        if (!--row.refs) rows.delete(key);
++        if (!rows.size) {
++          unsubscribe?.();
++          unsubscribe = undefined;
++        }
++      });
++    },
++    { immediate: true, flush: "sync" },
++  );
++  const status = computed(() => {
++    const track = item();
++    if ("metadata" in track && parseBool(track.metadata?.explicit || false)) return "detected";
++    return current.value?.rating.value?.status;
++  });
++  const marked = computed(() => status.value === "detected" || status.value === "manual");
++  const editable = computed(() =>
++    (status.value === "unmarked" || status.value === "manual") &&
++    !current.value?.pending.value && authManager.hasScope(Scope.LIBRARY_WRITE) &&
++    authManager.hasScope(Scope.QUEUES_CONTROL),
++  );
++
++  async function toggle() {
++    const row = current.value;
++    const rating = row?.rating.value;
++    if (!row || !rating || !editable.value) return;
++    row.pending.value = true;
++    const generation = row.generation;
++    try {
++      await api.sendCommand("player_queues/mark_track_explicit", {
++        provider: row.provider, item_id: row.id, revision: rating.revision, enabled: !marked.value,
++      });
++    } catch {
++      // Reconcile stale revisions and uncertain replies without replaying the write.
++    } finally {
++      if (row.rating.value === rating) row.rating.value = undefined;
++      row.pending.value = false;
++      if (row.refs && generation === row.generation) refresh();
++    }
++  }
++  return { status, marked, editable, toggle };
++}
+diff --git a/src/layouts/default/PlayerOSD/CurrentExplicitChip.vue b/src/layouts/default/PlayerOSD/CurrentExplicitChip.vue
+new file mode 100644
+index 0000000000000000000000000000000000000000..2501402670775e90df1333dda18fc49180ee792b
+--- /dev/null
++++ b/src/layouts/default/PlayerOSD/CurrentExplicitChip.vue
+@@ -0,0 +1,15 @@
++<template>
++  <ExplicitChip v-if="marked" />
++</template>
++
++<script setup lang="ts">
++import { computed } from "vue";
++import ExplicitChip from "@/components/ExplicitChip.vue";
++import { store } from "@/plugins/store";
++
++const marked = computed(() => {
++  const queue = store.activePlayerQueue;
++  const status = queue?.extra_attributes?.current_explicit;
++  return queue?.active && queue.current_item && (status === "manual" || status === "detected");
++});
++</script>
 diff --git a/src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue b/src/layouts/default/PlayerOSD/PlaybackLibraryLabel.vue
 new file mode 100644
 index 0000000000000000000000000000000000000000..e764b598db8fbb340222b40c9fce82fe5e7878fa
@@ -499,10 +1198,10 @@ index 9c78fa1dff3dea0bd246c58e2c1dcc8cc7ce1d0b..42a3c9554547571bbb97fe1dda5badb3
  }
 diff --git a/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue b/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue
 new file mode 100644
-index 0000000000000000000000000000000000000000..8937b8e2fbde08427c82ca2172a68e8db27d2fa5
+index 0000000000000000000000000000000000000000..3dbc239dcff08235352c5d76257e7c5dc98e9d68
 --- /dev/null
 +++ b/src/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,56 @@
 +<template>
 +  <TransportBtn
 +    :icon-size="22"
@@ -513,30 +1212,13 @@ index 0000000000000000000000000000000000000000..8937b8e2fbde08427c82ca2172a68e8d
 +    :class="{ 'opacity-100': marked }"
 +    @click.stop="toggle"
 +  >
-+    <svg viewBox="0 0 24 24" aria-hidden="true">
-+      <rect
-+        x="2"
-+        y="2"
-+        width="20"
-+        height="20"
-+        rx="4"
-+        :fill="marked ? '#dc2626' : 'none'"
-+        :stroke="marked ? '#dc2626' : 'currentColor'"
-+        stroke-width="2"
-+      />
-+      <path
-+        d="M16 6.5H9v11h7M9 12h6"
-+        fill="none"
-+        :stroke="marked ? 'white' : 'currentColor'"
-+        stroke-width="2.5"
-+        stroke-linejoin="round"
-+      />
-+    </svg>
++    <ExplicitGlyph :marked="marked" />
 +  </TransportBtn>
 +</template>
 +
 +<script setup lang="ts">
 +import { computed, ref } from "vue";
++import ExplicitGlyph from "@/components/ExplicitGlyph.vue";
 +import api from "@/plugins/api";
 +import { $t } from "@/plugins/i18n";
 +import { store } from "@/plugins/store";
@@ -689,7 +1371,7 @@ index f9a268790a840850c7979e8a9bed6859ff544738..a15a38e5a84a0294ae0ac0a1eee506fe
    display: flex;
    justify-content: center;
 diff --git a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
-index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf432ee95152 100644
+index 748195a045005088a01c39900c6038a900fccd3e..914ecd5555edd37f1fccd4b5b217dda794d20c7b 100644
 --- a/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerFullscreen.vue
 @@ -105,6 +105,7 @@
@@ -700,7 +1382,26 @@ index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf43
              <!-- player name as title if its powered off-->
              <v-card-title
                v-if="store.activePlayer?.powered == false"
-@@ -413,8 +414,9 @@
+@@ -119,15 +120,17 @@
+             <!-- the playing chapter, or the media title -->
+             <v-card-title
+               v-else-if="store.activePlayer?.current_media?.title"
++              class="flex min-w-0 items-center"
+               :style="`font-size: ${titleFontSize};font-weight:600;cursor:pointer;`"
+               @click="openCurrentTrackDetails"
+             >
+-              <MarqueeText :sync="playerMarqueeSync">
++              <MarqueeText class="min-w-0 w-fit" :sync="playerMarqueeSync">
+                 {{
+                   playingChapter?.chapter.name ??
+                   store.activePlayer.current_media.title
+                 }}
+               </MarqueeText>
++              <CurrentExplicitChip v-if="!playingChapter" />
+             </v-card-title>
+             <!-- no player selected message -->
+             <v-card-title
+@@ -413,8 +416,9 @@
                :size="30"
                :stroke-width="(2 * 28) / 30"
              />
@@ -711,7 +1412,7 @@ index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf43
                :player="store.activePlayer"
                :player-queue="store.activePlayerQueue"
                :size="24"
-@@ -460,6 +462,7 @@
+@@ -460,6 +464,7 @@
                :player-queue="store.activePlayerQueue"
                :size="26"
              />
@@ -719,11 +1420,12 @@ index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf43
            </div>
            <div class="media-controls-item queue-btn-wrapper">
              <QueueBtn variant="ghost-icon" :size="22" />
-@@ -556,9 +559,12 @@ import NextBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue";
+@@ -556,9 +561,13 @@ import NextBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/NextBtn.vue";
  import PlayBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PlayBtn.vue";
  import PreviousBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/PreviousBtn.vue";
  import RepeatBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/RepeatBtn.vue";
 +import ExplicitBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/ExplicitBtn.vue";
++import CurrentExplicitChip from "./CurrentExplicitChip.vue";
 +import FamilyModeBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/FamilyModeBtn.vue";
  import ShuffleBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/ShuffleBtn.vue";
  import SkipBtn from "@/layouts/default/PlayerOSD/PlayerControlBtn/SkipBtn.vue";
@@ -733,10 +1435,37 @@ index 748195a045005088a01c39900c6038a900fccd3e..86f5e25ffe4270e61c188e9a5ba1cf43
  import PlayerVolume from "@/layouts/default/PlayerOSD/PlayerVolume.vue";
  import QueueChapterList from "@/layouts/default/PlayerOSD/QueueChapterList.vue";
 diff --git a/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue b/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
-index 453bceeee1757cb0cff68868fcb61ad838be8006..b9d73fe8016e78635b1a64b024b50164e4f13fd8 100644
+index 453bceeee1757cb0cff68868fcb61ad838be8006..e5564e1e291b1cbbaf13e580986c7254ba492bb9 100644
 --- a/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
 +++ b/src/layouts/default/PlayerOSD/PlayerTrackDetails.vue
-@@ -167,6 +167,7 @@
+@@ -67,16 +67,19 @@
+         <!-- track title -->
+         <div
+           v-else-if="store.activePlayer.current_media?.title"
+-          class="ma-line-clamp-1"
++          class="flex items-center"
+           style="min-width: 0"
+           @click.stop="onTitleClick"
+         >
+-          <MarqueeText :sync="marqueeSync">
+-            {{
+-              currentChapter?.chapter.name ??
+-              store.activePlayer.current_media.title
+-            }}
+-          </MarqueeText>
++          <div class="ma-line-clamp-1 min-w-0">
++            <MarqueeText :sync="marqueeSync">
++              {{
++                currentChapter?.chapter.name ??
++                store.activePlayer.current_media.title
++              }}
++            </MarqueeText>
++          </div>
++          <CurrentExplicitChip v-if="!currentChapter" />
+         </div>
+         <!-- fallback: player name, so the title never renders blank -->
+         <div v-else class="ma-line-clamp-1">
+@@ -167,6 +170,7 @@
            plain
            class="player-track-source"
          />
@@ -744,7 +1473,15 @@ index 453bceeee1757cb0cff68868fcb61ad838be8006..b9d73fe8016e78635b1a64b024b50164
        </div>
      </template>
    </v-list-item>
-@@ -196,6 +197,7 @@ import { useNowPlayingSource } from "@/composables/nowPlayingSource";
+@@ -175,6 +179,7 @@
+
+ <script setup lang="ts">
+ import MarqueeText from "@/components/MarqueeText.vue";
++import CurrentExplicitChip from "./CurrentExplicitChip.vue";
+ import PlayerIcon from "@/components/PlayerIcon.vue";
+ import QualityDetailsBtn from "@/components/QualityDetailsBtn.vue";
+ import { MarqueeTextSync } from "@/helpers/marquee_text_sync";
+@@ -196,6 +201,7 @@ import { useNowPlayingSource } from "@/composables/nowPlayingSource";
  import { useNowPlayingArtwork } from "@/composables/nowPlayingArtwork";
  import NowPlayingSourceBadge from "./NowPlayingSourceBadge.vue";
  import PlayerFullscreen from "./PlayerFullscreen.vue";
@@ -1330,6 +2067,160 @@ index 855345c59e2021842bb05c2b25653809716128ae..efa6db76b043f2425fe412eebb799780
    it("names the icon-only ends without printing a label", () => {
      const wrapper = mountNavigation();
      // both keep an accessible name; only the middle items show text
+diff --git a/tests/components/TrackExplicit.test.ts b/tests/components/TrackExplicit.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d838c0690483c5605bb4e8f3b28b53ac4086d54f
+--- /dev/null
++++ b/tests/components/TrackExplicit.test.ts
+@@ -0,0 +1,148 @@
++// @vitest-environment happy-dom
++import { flushPromises, mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { h, nextTick } from "vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
++import { visibleTrackColumns } from "@/components/track-table/trackTableColumns";
++import api, { ConnectionState } from "@/plugins/api";
++import { Scope } from "@/plugins/api/interfaces";
++import { providerMapping } from "../fixtures/providerMapping";
++import { track } from "../fixtures/track";
++
++const state = vi.hoisted(() => ({
++  canEdit: true,
++  listeners: new Map<string, () => void>(),
++  send: vi.fn(),
++}));
++vi.mock("@/plugins/api", async () => {
++  const { ref } = await vi.importActual<typeof import("vue")>("vue");
++  return { ConnectionState: { INITIALIZED: "initialized", DISCONNECTED: "disconnected" }, default: {
++    state: ref("initialized"),
++    sendCommand: state.send,
++    subscribe(event: string, fn: () => void, id?: string) {
++      state.listeners.set(id ?? event, fn);
++      return () => state.listeners.delete(id ?? event);
++    },
++  }};
++});
++vi.mock("@/plugins/store", () => ({ store: { currentUser: { user_id: "member" } } }));
++vi.mock("@/plugins/auth", () => ({
++  authManager: { hasScope: (scope: Scope) => scope === Scope.LIBRARY_READ || state.canEdit },
++}));
++vi.mock("@/plugins/i18n", () => ({ $t: (key: string) => key === "tooltip.explicit" ? "Explicit" : key }));
++
++beforeEach(() => {
++  state.send.mockReset();
++  state.canEdit = true;
++});
++afterEach(() => expect(state.listeners.size).toBe(0));
++
++describe("explicit track rows", () => {
++  it("batches a page in groups of 50 and resolves a service to the listed source", async () => {
++    state.send.mockResolvedValue({});
++    const items = Array.from({ length: 51 }, (_, index) => track({ item_id: String(index) }));
++    const source = track({
++      provider: "plex",
++      provider_mappings: [
++        providerMapping({ provider_domain: "plex", provider_instance: "plex-a", item_id: "1" }),
++      ],
++    });
++    const page = mount({
++      render: () => h("div", [...items, source].map((item) => h(TrackExplicit, { item }))),
++    });
++    try {
++      await flushPromises();
++      const calls = state.send.mock.calls.map((call) => call[1]);
++      expect(calls).toEqual([
++        { provider: "library", item_ids: items.slice(0, 50).map((item) => item.item_id) },
++        { provider: "library", item_ids: ["50"] },
++        { provider: "plex-a", item_ids: ["1"] },
++      ]);
++    } finally {
++      page.unmount();
++    }
++  });
++
++  it("shares a single read, stops playback clicks, and reconciles a remote undo", async () => {
++    const play = vi.fn();
++    const item = track();
++    state.send.mockResolvedValueOnce({ "1": { status: "unmarked", revision: "r1" } });
++    const row = mount({
++      render: () => h("div", { onClick: play }, [
++        h(TrackExplicit, { item }),
++        h(TrackExplicit, { item, control: true }),
++      ]),
++    });
++    try {
++      await flushPromises();
++      expect(state.send).toHaveBeenCalledTimes(1);
++      expect(row.find(".explicit-chip").exists()).toBe(false);
++      state.send.mockResolvedValueOnce(undefined)
++        .mockResolvedValueOnce({ "1": { status: "manual", revision: "r1" } });
++      await row.get("button").trigger("click");
++      await flushPromises();
++      expect(play).not.toHaveBeenCalled();
++      expect(state.send).toHaveBeenCalledWith("player_queues/mark_track_explicit", {
++        provider: "library", item_id: "1", revision: "r1", enabled: true,
++      });
++      expect(row.get(".explicit-chip").text()).toBe("Explicit");
++      expect(row.get("rect").attributes("fill")).toBe("#dc2626");
++      state.send.mockResolvedValueOnce({ "1": { status: "unmarked", revision: "r1" } });
++      state.listeners.get("family_explicit")!();
++      await flushPromises();
++      expect(row.find(".explicit-chip").exists()).toBe(false);
++    } finally {
++      row.unmount();
++    }
++  });
++
++  it("ignores replies for recycled rows and rechecks on reconnect", async () => {
++    let resolve!: (value: unknown) => void;
++    state.send.mockReturnValueOnce(new Promise((done) => { resolve = done; }))
++      .mockResolvedValueOnce({ "2": { status: "detected", revision: "r2" } });
++    const row = mount(TrackExplicit, { props: { item: track(), control: true } });
++    try {
++      await nextTick();
++      await row.setProps({ item: track({ item_id: "2" }) });
++      resolve({ "1": { status: "manual", revision: "r1" } });
++      await flushPromises();
++      expect(row.get("button").attributes("aria-disabled")).toBe("true");
++      await row.get("button").trigger("click");
++      expect(state.send).toHaveBeenCalledTimes(2);
++      state.send.mockResolvedValueOnce({ "2": { status: "manual", revision: "r2" } });
++      api.state.value = ConnectionState.DISCONNECTED;
++      expect(state.listeners.size).toBe(0);
++      api.state.value = ConnectionState.INITIALIZED;
++      await flushPromises();
++      state.send.mockResolvedValueOnce(undefined).mockResolvedValueOnce({});
++      await row.get("button").trigger("click");
++      await flushPromises();
++      expect(state.send).toHaveBeenCalledWith("player_queues/mark_track_explicit", {
++        provider: "library", item_id: "2", revision: "r2", enabled: false,
++      });
++      expect(row.get("button").attributes("aria-disabled")).toBe("true");
++    } finally {
++      row.unmount();
++    }
++  });
++
++  it("shows read-only marks without library write access", async () => {
++    state.canEdit = false;
++    state.send.mockResolvedValueOnce({ "1": { status: "manual", revision: "r1" } });
++    const row = mount(TrackExplicit, { props: { item: track(), control: true } });
++    try {
++      await flushPromises();
++      expect(row.get("button").attributes("aria-pressed")).toBe("true");
++      await row.get("button").trigger("click");
++      expect(state.send).toHaveBeenCalledTimes(1);
++    } finally {
++      row.unmount();
++    }
++  });
++
++  it.each([320, 360, 480])("keeps the heart and E column on touch at %i", (width) => {
++    const columns = visibleTrackColumns([], width, true);
++    expect(columns.slice(-3)).toEqual(["favorite", "play", "menu"]);
++    if (width >= 480) expect(columns.at(-4)).toBe("duration");
++  });
++});
 diff --git a/tests/composables/playbackLibrary.test.ts b/tests/composables/playbackLibrary.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6b9ee613cc51579ea1ebdaf607ce4a5d05f2c17
@@ -2318,10 +3209,18 @@ index 34cddc3ae0cd5c4487dc125b8c43e918f608e3e1..01a2263324e253a52ef1f41e08733f86
      expect(trigger.attributes("aria-label")).toBe(
        "tooltip.group_members: 3 players",
 diff --git a/tests/layouts/PlayerTrackDetails.test.ts b/tests/layouts/PlayerTrackDetails.test.ts
-index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6c72faf95 100644
+index fe05e7245742e8ab67a51598a530b396310fe152..d685a583c28dd80443ee753dcff1a1f78aacbbf1 100644
 --- a/tests/layouts/PlayerTrackDetails.test.ts
 +++ b/tests/layouts/PlayerTrackDetails.test.ts
-@@ -30,15 +30,22 @@ vi.mock("@/plugins/router", () => ({ default: { push: vi.fn() } }));
+@@ -7,6 +7,7 @@ import { EMPTY_COLOR_PALETTE } from "@/helpers/utils";
+ import { mount, type VueWrapper } from "@vue/test-utils";
+ import { player } from "../fixtures/player";
+ import { playerQueue } from "../fixtures/playerQueue";
++import { queueItem } from "../fixtures/queueItem";
+ import { playerSource } from "../fixtures/playerSource";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick, ref } from "vue";
+@@ -30,15 +31,22 @@ vi.mock("@/plugins/router", () => ({ default: { push: vi.fn() } }));
  // QualityDetailsBtn's audio-processing chain imports ProviderIcon, which
  // needs the real api singleton; stub it since it is never shown here
  // (showQualityDetailsBtn is false in every test below).
@@ -2346,7 +3245,33 @@ index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6
  });
 
  vi.mock("@/composables/useServerTime", () => ({
-@@ -369,7 +376,8 @@ describe("PlayerTrackDetails without a track", () => {
+@@ -310,6 +318,25 @@ describe("PlayerTrackDetails artwork", () => {
+ });
+
+ describe("PlayerTrackDetails title", () => {
++  it.each([true, false])("pins the chip beside the title (compact: %s)", async (compact) => {
++    const details = mountDetails(compact);
++    try {
++      for (const status of ["manual", "detected", "unmarked"]) {
++        store.activePlayerQueue = playerQueue({
++          current_item: queueItem(),
++          extra_attributes: { current_explicit: status },
++        });
++        await nextTick();
++        const title = details.get(".v-list-item-title");
++        expect(title.text()).toContain("Song title");
++        expect(title.find(".explicit-chip").exists()).toBe(status !== "unmarked");
++        expect(title.find(".ma-line-clamp-1 .explicit-chip").exists()).toBe(false);
++      }
++    } finally {
++      store.activePlayerQueue = undefined;
++    }
++  });
++
+   afterEach(() => {
+     wrapper?.unmount();
+     wrapper = undefined;
+@@ -369,7 +396,8 @@ describe("PlayerTrackDetails without a track", () => {
      const details = mountDetails(false);
 
      expect(details.get(".v-list-item-title").text()).toBe("Kitchen");
@@ -2356,7 +3281,7 @@ index fe05e7245742e8ab67a51598a530b396310fe152..33deb56870981e705b071011e7d246f6
    });
 
    it("names the player and says playback finished when the queue played through", () => {
-@@ -377,7 +385,8 @@ describe("PlayerTrackDetails without a track", () => {
+@@ -377,7 +405,8 @@ describe("PlayerTrackDetails without a track", () => {
      const details = mountDetails(true);
 
      expect(details.get(".v-list-item-title").text()).toBe("Kitchen");

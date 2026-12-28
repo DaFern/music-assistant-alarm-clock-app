@@ -1,5 +1,17 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.19 — Explicit labels and track-list controls
+
+A red-orange **Explicit** label now appears beside flagged titles in the
+mini player, fullscreen player, library, albums and playlists. Tap the
+outlined **E** beside the heart to mark a recording without playing it.
+Tap a manually marked red **E** to undo. Automatically detected flags
+are read-only.
+
+Marks apply across the household. Family Guard skips newly marked tracks
+on guarded players you control. Updating restarts Music Assistant and
+interrupts playback.
+
 ## 2.11.1-alarmclock.18 — Compact mobile footer
 
 The five footer buttons share the width evenly. On screens up to 480px wide,

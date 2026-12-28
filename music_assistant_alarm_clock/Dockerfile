@@ -18,6 +18,7 @@ RUN npm exec --yes --package=pnpm@11.8.0 -- pnpm install --frozen-lockfile --ign
     && npm exec --yes --package=pnpm@11.8.0 -- pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile=/source/vitest.json \
        tests/composables/playbackLibrary.test.ts tests/composables/playbackLibraryTransport.test.ts tests/layouts/PlayerTrackDetails.test.ts tests/views/EditConfig.test.ts tests/layouts/FamilyModeBtn.test.ts \
        tests/components/BottomNavigation.test.ts tests/layouts/Player.test.ts tests/layouts/PlayerBarGroupControl.test.ts \
+       tests/components/TrackExplicit.test.ts \
     && npm exec --yes --package=pnpm@11.8.0 -- pnpm build \
     && mkdir /wheel \
     && /opt/frontend-build/bin/python -c 'from setuptools.build_meta import build_wheel; build_wheel("/wheel")' \
