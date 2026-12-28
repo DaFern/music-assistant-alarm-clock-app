@@ -22,6 +22,39 @@ from music_assistant.providers.alexa.flow_state import reconcile_missing_flow
 
 
 class RuntimeTests(IsolatedAsyncioTestCase):
+    async def test_explicit_button_updates_installed_queues_and_skips_guarded_song(self):
+        ctrl = PlayerQueuesController.__new__(PlayerQueuesController)
+        ctrl.mass = MagicMock()
+        saved = {}
+        ctrl.mass.config.get.side_effect = saved.get
+        ctrl.mass.config.set.side_effect = lambda key, value, **_: saved.update({key: value})
+        ctrl._queue_data = {}
+        ctrl._check_player_permission = Mock()
+        ctrl._handle_stop = AsyncMock()
+        ctrl._play_index = AsyncMock()
+        ctrl._managed_pool = Mock()
+        ctrl.is_smart_shuffle_active = Mock(return_value=False)
+        ctrl._locked_index = Mock(return_value=0)
+        ctrl._schedule_queue_save = Mock()
+        for key in ("car", "home"):
+            queue = PlayerQueue(queue_id=key, active=True, display_name=key, available=True, items=2)
+            items = [build_queue_item(key, Track(item_id=str(i), name="Song", provider="library",
+                                                provider_mappings=set()), userid=None) for i in range(2)]
+            queue.current_index, queue.current_item = 0, items[0]
+            queue.state = PlaybackState.PLAYING
+            ctrl._queue_data[key] = PlayerQueueData(queue=queue, items=items)
+            ctrl.signal_update(key)
+            self.assertEqual(queue.extra_attributes["current_explicit"], "unmarked")
+        car, home = ctrl._queue_data.values()
+        car.queue.extra_attributes["family_mode"] = True
+        await ctrl.mark_explicit("home", home.items[0].queue_item_id, True)
+        ctrl._handle_stop.assert_awaited_once_with("car", keep_sleep_timer=True)
+        ctrl._play_index.assert_awaited_once_with("car", car.items[1].queue_item_id, 0, False)
+        self.assertEqual(home.queue.to_dict()["extra_attributes"]["current_explicit"], "manual")
+        self.assertEqual(car.queue.to_dict()["extra_attributes"]["current_explicit"], "manual")
+        await ctrl.mark_explicit("home", home.items[0].queue_item_id, False)
+        self.assertEqual(car.queue.extra_attributes["current_explicit"], "unmarked")
+
     async def test_family_mode_skips_flagged_listings_only_on_selected_queue(self):
         ctrl = PlayerQueuesController.__new__(PlayerQueuesController)
         ctrl.mass = MagicMock()

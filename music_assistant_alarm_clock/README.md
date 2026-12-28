@@ -1,5 +1,22 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.15 — Family Guard and explicit track marking
+
+In the mini player and fullscreen player, the crossed-out baby means Family
+Guard is off. The green tick means it is on for that player. On the opposite
+side, an outlined **E** means no explicit flag was found. A red **E** means
+the track was flagged, even when Family Guard is off.
+
+Tap the outlined **E** to mark the current recording for everyone on this
+Music Assistant server. Family Guard skips it immediately during playback.
+Tap a manual red **E** to undo the mark. Automatically detected flags,
+including provider ratings and lyrics matches, are read-only. Manual marks
+survive restarts and metadata refreshes. They follow the recording's source
+IDs, so a separate clean release with the same title keeps its own rating.
+
+This version pins server `b35006ee4` and includes the `.14` Plexamp fix.
+Updating restarts Music Assistant and interrupts playback.
+
 ## 2.11.1-alarmclock.14 — Plexamp private library handoff
 
 Plex Connect can now verify a handoff when Plex hides `/downloadQueue`
