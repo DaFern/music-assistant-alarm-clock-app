@@ -1,5 +1,12 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.24 — MA Family TV speakers
+
+With MA Family for Android TV 1.0.0-ferny.17 or later, the built-in TV
+speaker is visible for grouping by default. Music Assistant remembers the
+speaker after pairing, including your choice to hide it in player settings.
+Phone players stay private. Updating Music Assistant interrupts playback.
+
 ## 2.11.1-alarmclock.23 — MA Family TV sign-in
 
 In the updated MA Family Android TV app, connect directly to Music Assistant

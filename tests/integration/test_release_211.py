@@ -35,6 +35,10 @@ class TvLoginOverlayTests(OverlayChecks, unittest.TestCase):
     )
 
 
+class TvSpeakerOverlayTests(OverlayChecks, unittest.TestCase):
+    modules = ("providers/sendspin/player.py",)
+
+
 class ReleaseTests(unittest.TestCase):
     def test_every_patch_roundtrips_to_the_pinned_wheel(self):
         patch = (RECIPE / "server.patch").read_text()
@@ -81,7 +85,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "727c896a31108a039b83c8bfd3b675787b412634")
+        self.assertEqual(MANIFEST["server"], "01600a354c4aec712ec88b8d74345f21924e08fa")
         frontend = json.loads((RECIPE / "frontend.json").read_text())
         self.assertEqual(digest((RECIPE / "frontend.patch").read_bytes()), frontend["patch_sha256"])
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])

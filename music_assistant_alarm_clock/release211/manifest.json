@@ -1,6 +1,6 @@
 {
   "base": "a94178f4a6bf5df58244fea618fc6e459e044150",
-  "server": "727c896a31108a039b83c8bfd3b675787b412634",
+  "server": "01600a354c4aec712ec88b8d74345f21924e08fa",
   "files": {
     "music_assistant/controllers/config/autoplay.py": {
       "before": null,
@@ -225,10 +225,14 @@
     "music_assistant/controllers/music/media/playlists.py": {
       "before": "add4fd86fbfc82a88383f9f6ccca84a21f8c908bd1e4cb35d608cb45992c0f3f",
       "after": "ae97b2b02da53f22749e3d77dc83de1e3e4615c0674ca385856277056b070201"
+    },
+    "music_assistant/providers/sendspin/player.py": {
+      "before": "7feac288fa4340e548e78aac5b1cd814f53b6a95c737d40dfe0a8f9e1ec372eb",
+      "after": "ef2b1ba9b9edd77f84f19c1611db1a8af0eeb624c7d5948bbe4d10a004579355"
     }
   },
   "plex_cases_sha256": "62c01325bdfc2085d942fd3935b60d5fd44761b6b56914f31743e9a3c0600e14",
-  "patch_sha256": "e8f3848f08a66b43f1441af5a974ac0976c03e9d5ed8ff944b51a67fbef9ea78",
+  "patch_sha256": "3184d330819e527706d2abd6d074093ce23f21d111e61d89ff1257d72589763e",
   "queue_methods": {
     "stop": "71e586bfd0601a61a4e9bb4f5cdec5db0bf30dc54479a10d38ad40a07111a0ce",
     "pause": "0a7c09ca5e9f11b0411a6313397b96c9d05e52512fb566f91ebb228f0d82ff43",
