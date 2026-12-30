@@ -1,5 +1,24 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.26 — Library Guard and Plexamp queues
+
+**Library Guard is off by default, including on upgrades from `.25`. Anyone
+who can reach an eligible Plex Connect receiver can see and control its
+active Plex queue, including private music, even if Trusted speaker is off.**
+Starting private music still requires authentication.
+
+To restrict shared controls, an administrator can enable **Player Queues →
+Playback → Library Guard**. Leave **Trusted speaker** off for receivers that
+require authenticated controls. Enable it on individual ungrouped speakers
+to keep stock Plexamp controls, then start a fresh authenticated handoff.
+Shared skips can reach new Autoplay tracks only after Plex confirms them.
+
+Across clients, ordinary queue additions use the requester's permissions
+and attribution by default. Library Guard requires a source available to
+both the requester and the playback profile. The queue owner still supplies
+dynamic refills. Family Guard and parental restrictions apply in both modes.
+Updating Music Assistant interrupts playback.
+
 ## 2.11.1-alarmclock.25 — Shared Plexamp controls
 
 **Off by default. Anyone who can reach an opted-in Plex Connect receiver
