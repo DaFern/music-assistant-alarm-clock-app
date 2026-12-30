@@ -39,6 +39,21 @@ class TvSpeakerOverlayTests(OverlayChecks, unittest.TestCase):
     modules = ("providers/sendspin/player.py",)
 
 
+class TrustedSpeakerOverlayTests(OverlayChecks, unittest.TestCase):
+    modules = (
+        "controllers/player_queues/controller.py",
+        "controllers/player_queues/queue_loader.py",
+        "controllers/streams/audio.py",
+        "providers/plex_connect/__init__.py",
+        "providers/plex_connect/access.py",
+        "providers/plex_connect/server.py",
+        "providers/plex_connect/setup_flow.py",
+        "providers/plex_connect/strings.json",
+        "translations/en.json",
+        "providers/plex_connect/shared.py",
+    )
+
+
 class ReleaseTests(unittest.TestCase):
     def test_every_patch_roundtrips_to_the_pinned_wheel(self):
         patch = (RECIPE / "server.patch").read_text()
@@ -85,7 +100,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_pinned_inputs(self):
         self.assertEqual(MANIFEST["base"], "a94178f4a6bf5df58244fea618fc6e459e044150")
-        self.assertEqual(MANIFEST["server"], "01600a354c4aec712ec88b8d74345f21924e08fa")
+        self.assertEqual(MANIFEST["server"], "9b48f589b5a50940190d94ae2654a0cf137b84cd")
         frontend = json.loads((RECIPE / "frontend.json").read_text())
         self.assertEqual(digest((RECIPE / "frontend.patch").read_bytes()), frontend["patch_sha256"])
         self.assertEqual(digest((RECIPE / "server.patch").read_bytes()), MANIFEST["patch_sha256"])

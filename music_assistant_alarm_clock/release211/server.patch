@@ -1520,7 +1520,7 @@ index 5a0dea01b077c5ce4b5af2f47d58e1f4e4fb1527..61e13f4a15902409686238eb09860f9e
      """Crossfade entries: the global on/off default, mode select and global-only duration."""
      smart_fades_available = mass.streams.smart_fades_available
 diff --git a/music_assistant/controllers/player_queues/controller.py b/music_assistant/controllers/player_queues/controller.py
-index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4ba8daffd2 100644
+index 9049c2678e1aac940f42f19f4ffa144aef581fd0..ef1eaacac9963eaf087628695ac20deaa94ded79 100644
 --- a/music_assistant/controllers/player_queues/controller.py
 +++ b/music_assistant/controllers/player_queues/controller.py
 @@ -10,7 +10,9 @@ from __future__ import annotations
@@ -2074,10 +2074,150 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
      @api_command(
          "player_queues/play_index",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1516,6 +1846,734 @@ class PlayerQueuesController(
+@@ -1516,6 +1846,874 @@ class PlayerQueuesController(
          self._check_player_permission(queue_id)
          await self._play_index(queue_id, index, seek_position or None, fade_in)
 
++    @handle_play_action
++    async def unpause_current(self, queue_id: str) -> None:
++        """Unpause an active stream without falling back to starting a queue."""
++        self._check_player_permission(queue_id)
++        queue = self._require_active_queue(queue_id)
++        if (
++            queue.state != PlaybackState.PAUSED
++            or not queue.current_item
++            or blocked_item(self.mass, queue, queue.current_item)
++            or self.has_lost_paused_stream(queue_id)
++        ):
++            raise InsufficientPermissions
++        player = self.mass.players.get_player(queue_id, True)
++        if not player or not (protocol := player.resolve_output_protocol()):
++            raise PlayerUnavailableError
++        async with self.mass.players.wait_for_player_update(
++            queue_id,
++            attribute_name="playback_state",
++            attribute_value=PlaybackState.PLAYING,
++            timeout=PLAYBACK_START_TIMEOUT,
++        ):
++            await protocol.play()
++
++    @handle_play_action
++    async def play_exact_item(
++        self,
++        queue_id: str,
++        item: QueueItem,
++        position: int,
++        recheck: Callable[[QueueItem], Awaitable[None]],
++        *,
++        source: tuple[str, str],
++        eligible: Callable[[], bool],
++    ) -> None:
++        """
++        Start only the given track, without automatic advance or refill on failure.
++
++        :param queue_id: Active queue to control.
++        :param item: The existing queue entry, not a new selection.
++        :param position: Position in seconds within the track.
++        :param recheck: Validate the resolved source and current authorization before commit.
++        :param source: Only this provider instance and recording may be requested.
++        :param eligible: Whether the operation is still wanted after waiting for audio.
++        """
++        self._check_player_permission(queue_id)
++        queue = self._require_active_queue(queue_id)
++        index = self.index_by_id(queue_id, item.queue_item_id)
++        session = self._queue_data[queue_id].session_id
++        if (
++            not session
++            or index is None
++            or self.get_item(queue_id, index) is not item
++            or not isinstance(item.media_item, Track)
++            or position < 0
++            or (position and (not item.duration or position >= item.duration))
++        ):
++            raise InsufficientPermissions
++        # A speculative load must not release the current buffer or update its seek position.
++        prepared = replace(
++            item,
++            media_item=replace(
++                item.media_item, provider_mappings=item.media_item.provider_mappings.copy()
++            ),
++            streamdetails=None,
++            extra_attributes=item.extra_attributes.copy(),
++        )
++        await self._load_item(prepared, seek_position=position, exact_source=source)
++        await recheck(prepared)
++        details = prepared.streamdetails
++        if (
++            not prepared.available
++            or not details
++            or not isinstance(prepared.media_item, Track)
++            or (details.provider, details.item_id) != source
++            or details.seek_position != position
++            or (position and not details.allow_seek)
++            or (position and position >= (details.duration or prepared.duration or 0))
++        ):
++            raise InsufficientPermissions
++        # Library enrichment may have added other recordings. Offer only the approved
++        # mapping to buffer selection; keep all metadata on the committed queue item.
++        resolved = prepared.media_item
++        mappings = {
++            mapping
++            for mapping in resolved.provider_mappings
++            if mapping.available and (mapping.provider_instance, mapping.item_id) == source
++        }
++        if not mappings:
++            raise InsufficientPermissions
++        prepared.media_item = replace(resolved, provider_mappings=mappings)
++
++        def still_wanted() -> bool:
++            return (
++                prepared.streamdetails is details
++                and (details.provider, details.item_id) == source
++                and self.get_item(queue_id, index) is item
++                and self.get(queue_id) is queue
++                and self._queue_data[queue_id].session_id == session
++                and queue.active
++                and item.available
++                and eligible()
++            )
++
++        # A previous item is outside normal prefetch scope. Claim just this copy while
++        # probing the first audio, with no wait/reselection or eviction of another player.
++        audio = self.mass.streams.audio
++        release = audio.claim_item(prepared, session, "exact start")
++        try:
++            buffer = await audio.get_audio_buffer(
++                prepared,
++                seek_position_ms=position * 1000,
++                reason="prepare",
++                capacity_wait_timeout=0,
++                allow_provider_match=False,
++                take_over_slots=False,
++                consumer_connected=still_wanted,
++            )
++            prepared.media_item = resolved
++            await recheck(prepared)
++            if (
++                buffer is None
++                or buffer.has_error
++                or details.buffer is not buffer
++                or not buffer.is_valid(position * 1000)
++                or not still_wanted()
++                or details.seek_position != position
++                or (position and not details.allow_seek)
++                or blocked_item(self.mass, queue, item)
++                or blocked_item(self.mass, queue, prepared)
++                or (position and position >= (details.duration or prepared.duration or 0))
++            ):
++                raise InsufficientPermissions
++            await self._commit_exact_item(queue, index, item, prepared, position)
++        finally:
++            try:
++                if item.streamdetails is not details and details.buffer:
++                    await details.buffer.clear()
++            finally:
++                release()
++
 +    @api_command("player_queues/play_index_with_briefing", required_scope=Scope.QUEUES_CONTROL)
 +    @handle_play_action
 +    async def play_index_with_briefing(
@@ -2809,7 +2949,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
      @api_command(
          "player_queues/transfer",
          required_scope=Scope.QUEUES_CONTROL,
-@@ -1543,6 +2601,9 @@ class PlayerQueuesController(
+@@ -1543,6 +2741,9 @@ class PlayerQueuesController(
          target_queue_id = self._resolve_queue_id(target_queue_id)
          self._check_player_permission(source_queue_id)
          self._check_player_permission(target_queue_id)
@@ -2819,7 +2959,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          # a switched-off target the transfer plays on is powered on before the locks are taken,
          # as a play action does: waiting for its device outlasts the wait for a player's lock.
          # The same goes for the switched-off members of a group it plays on
-@@ -1667,6 +2728,7 @@ class PlayerQueuesController(
+@@ -1667,6 +2868,7 @@ class PlayerQueuesController(
              self._schedule_queue_save(queue_id)
          # always call update to calculate state etc
          self.on_player_update(player, {})
@@ -2827,7 +2967,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          self.mass.signal_event(EventType.QUEUE_ADDED, object_id=queue_id, data=queue_data.queue)
 
      def on_player_update(
-@@ -1707,6 +2769,8 @@ class PlayerQueuesController(
+@@ -1707,6 +2909,8 @@ class PlayerQueuesController(
          # queue is active and preflight checks passed, update the queue details
          was_playing = queue.state == PlaybackState.PLAYING
          self._update_queue_from_player(player)
@@ -2836,7 +2976,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          queue_data = self._queue_data[queue_id]
          if (
              was_playing
-@@ -1910,16 +2974,18 @@ class PlayerQueuesController(
+@@ -1910,16 +3114,18 @@ class PlayerQueuesController(
          if cur_index is None:
              # this is just a guard for bad data
              raise QueueEmpty("Invalid item id for queue given.")
@@ -2859,7 +2999,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
                  # we only allow 10 retries to prevent infinite loops
                  raise QueueEmpty("No more (playable) tracks left in the queue.")
              try:
-@@ -1934,11 +3000,19 @@ class PlayerQueuesController(
+@@ -1934,11 +3140,19 @@ class PlayerQueuesController(
                  ):
                      # the upcoming items were replaced while this one loaded (a mix that
                      # refilled), so go on with the item that took its place
@@ -2881,7 +3021,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
              except ProviderStreamLimitError:
                  # transient source capacity, do not burn a playable item over it
                  raise
-@@ -1949,12 +3023,10 @@ class PlayerQueuesController(
+@@ -1949,12 +3163,10 @@ class PlayerQueuesController(
                  )
                  queue_item.available = False
                  idx += 1
@@ -2895,7 +3035,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          # carry playback_speed forward across consecutive audiobook/podcast items
          current_item = self.get_item(queue_id, current_item_id)
          if (
-@@ -2224,6 +3296,7 @@ class PlayerQueuesController(
+@@ -2224,6 +3436,7 @@ class PlayerQueuesController(
          if (queue_data := self._queue_data.get(queue_id)) is None:
              return
          queue = queue_data.queue
@@ -2903,7 +3043,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          # a mirrored shuffle write (streams controller) changes what smart shuffle
          # resolves to, so refresh the derived flag with every signaled update
          queue.smart_shuffle_active = self.is_smart_shuffle_active(queue)
-@@ -2502,6 +3575,186 @@ class PlayerQueuesController(
+@@ -2502,6 +3715,186 @@ class PlayerQueuesController(
              translation_args=[queue.display_name, protocol.display_name],
          )
 
@@ -3090,7 +3230,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
      def _schedule_queue_save(self, queue_id: str) -> None:
          """Schedule the debounced write of the queue's state (and changed items) to the cache."""
          self.mass.call_later(
-@@ -2545,6 +3798,236 @@ class PlayerQueuesController(
+@@ -2545,6 +3938,236 @@ class PlayerQueuesController(
          except Exception as err:  # noqa: BLE001 - a failed save must not stop the others on shutdown
              self.logger.warning("Failed to persist the queue for %s - %s", queue_id, err)
 
@@ -3327,7 +3467,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
      def _has_player_permission(self, queue_id: str) -> bool:
          """Return whether the current user may use the player of this queue."""
          return has_player_access(
-@@ -2913,6 +4396,7 @@ class PlayerQueuesController(
+@@ -2913,6 +4536,7 @@ class PlayerQueuesController(
              (queue := self.get(queue_id))
              and queue.active
              and queue.state == PlaybackState.PAUSED
@@ -3335,7 +3475,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
              and not self.has_lost_paused_stream(queue_id)
          ):
              # forward the actual play/unpause command to the player,
-@@ -3052,6 +4536,8 @@ class PlayerQueuesController(
+@@ -3052,6 +4676,8 @@ class PlayerQueuesController(
      def _clear(self, queue_id: str, skip_stop: bool = False) -> None:
          """Drop the queue's items and playback position, leaving user settings untouched."""
          queue = self._queue_data[queue_id].queue
@@ -3344,7 +3484,60 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          self.mass.streams.audio_processing.clear(queue_id)
          self.store_sources(queue, [])
          if queue.is_dynamic:
-@@ -3362,6 +4848,11 @@ class PlayerQueuesController(
+@@ -3356,12 +4982,65 @@ class PlayerQueuesController(
+         with self.mass.players.without_member_power_on():
+             await self.play_index(queue_id, index)
+
++    async def _commit_exact_item(
++        self, queue: PlayerQueue, index: int, item: QueueItem, prepared: QueueItem, position: int
++    ) -> None:
++        """Hand prepared audio to the player, restoring the selection if it refuses the start."""
++        data = self._queue_data[queue.queue_id]
++        previous = replace(item)
++        current = queue.current_item
++        current_index = queue.current_index
++        buffered = queue.index_in_buffer
++        elapsed = queue.elapsed_time, queue.elapsed_time_last_updated
++        details = prepared.streamdetails
++        assert details is not None
++        assert details.buffer is not None
++        item.media_item = prepared.media_item
++        item.streamdetails = details
++        item.duration = prepared.duration
++        item.extra_attributes = prepared.extra_attributes
++        # Future seeks replace the live item's details, not the speculative copy's.
++        details.buffer.may_release = lambda buffer: not self.audio_in_scope(item, buffer)
++        try:
++            await self._play_index(queue.queue_id, index, position, False, prepared_item=item)
++        except BaseException:
++            # The device may already have seen the command. Never resurrect an old
++            # session or overwrite a newer handoff while recovering the queue position.
++            if (
++                self._queue_data.get(queue.queue_id) is data
++                and data.queue is queue
++                and self.get_item(queue.queue_id, index) is item
++                and item.streamdetails is details
++                and data.session_id in (None, details.queue_session_id)
++                and data.started_session_id == details.queue_session_id
++                and queue.current_item is item
++            ):
++                item.media_item = previous.media_item
++                item.streamdetails = previous.streamdetails
++                item.duration = previous.duration
++                item.extra_attributes = previous.extra_attributes
++                queue.current_item = current
++                queue.current_index = current_index
++                queue.index_in_buffer = buffered
++                queue.elapsed_time, queue.elapsed_time_last_updated = elapsed
++                self._move_position_in_item(data, int(queue.elapsed_time))
++                if data.session_id:
++                    self._end_session(data, data.session_id)
++                self.signal_update(queue.queue_id)
++            raise
++
+     async def _play_index(
+         self,
+         queue_id: str,
          index: int | str,
          seek_position: int | None,
          fade_in: bool,
@@ -3353,10 +3546,11 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
 +        briefing: PreparedBriefing | None = None,
 +        briefing_owner: dict[str, Any] | None = None,
 +        idle_alarm: bool = False,
++        prepared_item: QueueItem | None = None,
      ) -> None:
          """
          Start playback of the queue at an item, or at the first playable item after it.
-@@ -3398,6 +4889,8 @@ class PlayerQueuesController(
+@@ -3398,6 +5077,8 @@ class PlayerQueuesController(
              if target_player is None:
                  raise PlayerUnavailableError(f"Player {queue_id} is not available")
              session_id = self._open_session(queue_id, queue_data)
@@ -3365,14 +3559,21 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
              # handle resume point of audiobook(chapter) or podcast(episode)
              if seek_position is None:
                  seek_position = (
-@@ -3423,9 +4916,50 @@ class PlayerQueuesController(
+@@ -3423,9 +5104,57 @@ class PlayerQueuesController(
 
              # try to load the item, retry with next item if it fails
              requested_index = index
 -            index, queue_item = await self._load_start_item(
 -                queue_id, queue_data, requested_index, seek_position, fade_in
 -            )
-+            if idle_alarm:
++            if prepared_item is not None:
++                queue_item = prepared_item
++                assert queue_item.streamdetails is not None
++                queue_item.streamdetails.queue_session_id = session_id
++                self._make_start_item_current(
++                    queue_id, queue_data, index, queue_item, seek_position
++                )
++            elif idle_alarm:
 +                # Load just the selected track before touching the speaker. Normal
 +                # queue exhaustion may skip tracks or stop the player.
 +                try:
@@ -3419,7 +3620,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
              # from its start the item plays anew; a start further in is a seek or a resume of
              # the playback it was in
              if index != requested_index or not seek_position:
-@@ -3499,14 +5033,34 @@ class PlayerQueuesController(
+@@ -3499,14 +5228,34 @@ class PlayerQueuesController(
          queue_data.sleep_timer_stopped_target = None
          queue_data.halted_by_command = False
 
@@ -3454,7 +3655,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          queue_data.session_id = queue_data.started_session_id = session_id
          self.release_unneeded_audio(queue_id)
          # a stream slot that is kept for the queue on a provider it does not go on with
-@@ -3525,13 +5079,14 @@ class PlayerQueuesController(
+@@ -3525,13 +5274,14 @@ class PlayerQueuesController(
          requested_index: int,
          seek_position: int,
          fade_in: bool,
@@ -3470,7 +3671,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
          while attempts < _MAX_LOAD_ATTEMPTS:
              queue_item = self.get_item(queue_id, index)
              if not queue_item:
-@@ -3552,15 +5107,16 @@ class PlayerQueuesController(
+@@ -3552,15 +5302,16 @@ class PlayerQueuesController(
                          queue_item,
                          seek_position if index == requested_index else 0,
                      )
@@ -3490,7 +3691,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
                          load_err,
                          (
                              ProviderStreamLimitError,
-@@ -3582,6 +5138,9 @@ class PlayerQueuesController(
+@@ -3582,6 +5333,9 @@ class PlayerQueuesController(
                      # the same actionable error.
                      if isinstance(err, MediaNotFoundError):
                          queue_item.available = False
@@ -3500,7 +3701,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
              next_index = self._get_next_index(queue_id, index, allow_repeat=False)
              if next_index is None and queue.is_dynamic and not refilled:
                  refilled = True
-@@ -3592,7 +5151,9 @@ class PlayerQueuesController(
+@@ -3592,7 +5346,9 @@ class PlayerQueuesController(
              if next_index is None:
                  # Surface an AudioError's own (actionable) message;
                  # MediaNotFoundError gets the generic wording.
@@ -3511,7 +3712,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
                      msg = str(err)
                  else:
                      msg = f"Playback failed for {queue_item.name} - no more tracks available"
-@@ -3607,10 +5168,8 @@ class PlayerQueuesController(
+@@ -3607,10 +5363,8 @@ class PlayerQueuesController(
              index = next_index
              # the item being tried is the one the player is about to fetch
              queue.index_in_buffer = index
@@ -3524,7 +3725,7 @@ index 9049c2678e1aac940f42f19f4ffa144aef581fd0..41c3325016904c47f5564c09f230ee4b
 
      def _make_start_item_current(
          self,
-@@ -3747,16 +5306,195 @@ class PlayerQueuesController(
+@@ -3747,16 +5501,195 @@ class PlayerQueuesController(
              if queue_data.play_action_refcount <= 0:
                  queue_data.play_action_refcount = 0
                  queue.extra_attributes[ATTR_PLAY_ACTION_IN_PROGRESS] = False
@@ -4636,17 +4837,17 @@ index b7b5b0cf66ca84f7785552657714e824cf696247..9ae10466f8ae5c26a0ffeccc6518c7ac
                  if dynamic_tracks:
                      queue_items = [
 diff --git a/music_assistant/controllers/player_queues/queue_loader.py b/music_assistant/controllers/player_queues/queue_loader.py
-index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c12895a2a631 100644
+index ff744a60a642ef8945b7dd8384d2359721806f45..4bde32d625128ccc4a87b591473c68f1df24ee88 100644
 --- a/music_assistant/controllers/player_queues/queue_loader.py
 +++ b/music_assistant/controllers/player_queues/queue_loader.py
 @@ -11,6 +11,8 @@ from __future__ import annotations
- 
+
  import random
  from contextlib import ExitStack, nullcontext, suppress
 +from copy import deepcopy
 +from dataclasses import replace
  from typing import TYPE_CHECKING, cast
- 
+
  from music_assistant_models.enums import (
 @@ -29,6 +31,7 @@ from music_assistant_models.errors import (
      MusicAssistantError,
@@ -4711,7 +4912,24 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          player = self.mass.players.get_player(queue_id)
          # a player that stopped for its pause holds nothing of the queue anymore: the queue
          # plays on from its current item
-@@ -443,6 +465,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -423,6 +445,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         is_start: bool = False,
+         seek_position: int = 0,
+         fade_in: bool = False,
++        *,
++        exact_source: tuple[str, str] | None = None,
+     ) -> None:
+         """
+         Try to load the stream details for the given queue item.
+@@ -431,6 +455,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+         :param is_start: Whether this item starts playback, rather than following another item.
+         :param seek_position: Position (in seconds) to start playback from.
+         :param fade_in: Whether to fade in the audio.
++        :param exact_source: Limit stream selection to this provider instance and recording.
+         """
+         queue_id = queue_item.queue_id
+         queue = self._queue_data[queue_id].queue
+@@ -443,6 +468,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          if not queue_item.available:
              raise MediaNotFoundError(f"Item {queue_item.uri} is not available")
 
@@ -4720,7 +4938,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if queue_item.media_item and isinstance(queue_item.media_item, Track):
              looked_up = queue_item.media_item.provider == EXTERNAL_ID_PROVIDER
              if looked_up:
-@@ -514,6 +538,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -514,6 +541,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              elif album:
                  # Restore original album if we have no better alternative from the library
                  queue_item.media_item.album = album
@@ -4731,7 +4949,15 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if is_start:
              # a track skip should hand its source slot to the item the user is starting
              await self._abort_superseded_source_buffers(
-@@ -720,6 +748,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -526,6 +557,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+             seek_position=seek_position,
+             fade_in=fade_in,
+             prefer_album_loudness=self._plays_as_album_track(queue_item),
++            exact_source=exact_source,
+         )
+         if (origin := queue_item.origin) is not None:
+             self.logger.debug(
+@@ -720,6 +752,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          ):
              return None
          # handle repeat single track
@@ -4758,7 +4984,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if queue.repeat_mode == RepeatMode.ONE and not is_skip:
              return cur_index if allow_repeat else None
          # handle cur_index is last index of the queue
-@@ -743,11 +791,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -743,11 +795,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          queue = queue_data.queue
          # restore the queue owner's user context so their music sources are respected during
          # this background refill (dynamic-playlist generation honours the current user)
@@ -4774,7 +5000,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          set_current_user(playback_user)
          # the refill runs as the owner, not as a user the scheduling call impersonated
          set_impersonated_user(None)
-@@ -756,7 +803,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -756,7 +807,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # the tail cap below is a defensive ceiling so the unplayed tail never grows past
          # MANAGED_POOL_MAX.
          pool_tracks = await self._managed_pool.fill(queue_id, is_initial=False)
@@ -4783,7 +5009,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              # the queue was removed or re-registered while tracks were fetched
              return
          # keep the unplayed tail within the bounded pool size (no current_index => nothing played yet)
-@@ -865,9 +912,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -865,9 +916,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              return
          queue_data = self._queue_data[queue_id]
          mode = self._autoplay.resolve_mode(queue_id)
@@ -4796,7 +5022,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if not queue_data.enqueued_media_items:
              # the music refill needs what the user enqueued as its seed
              return
-@@ -897,8 +947,14 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -897,8 +951,14 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                      tracks = await self._get_similar_tracks(
                          queue_id, seed_items=queue_data.enqueued_media_items
                      )
@@ -4813,7 +5039,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          except MusicAssistantError as err:
              self.logger.warning(
                  "Autoplay failed to fetch tracks for queue %s: %s", queue.display_name, err
-@@ -912,13 +968,23 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -912,13 +972,23 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              [track for track in tracks if isinstance(track, Track)], snapshot, windows
          )
          tracks = await without_disliked_tracks(self.mass, queue_data.userid, tracks)
@@ -4838,7 +5064,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              # the queue was removed or re-registered while tracks were fetched
              return
          if not queue.autoplay_enabled:
-@@ -928,6 +994,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -928,6 +998,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
      async def _fill_autoplay_similar_artist(self, queue_id: str) -> None:
          """Append a similar artist's tracks, picked the same way as playing that artist."""
          queue_data = self._queue_data[queue_id]
@@ -4847,7 +5073,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          queue = queue_data.queue
          queue_items: list[QueueItem] = []
          try:
-@@ -946,6 +1014,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -946,6 +1018,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                      queue_data.userid,
                      await self._media_resolver.get_artist_tracks(artist),
                  )
@@ -4856,7 +5082,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              except MusicAssistantError as err:
                  self.logger.warning(
                      "Autoplay failed to fetch the tracks of %s for queue %s: %s",
-@@ -961,7 +1031,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -961,7 +1035,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                      userid=queue_data.userid,
                      origin=origin_for(artist, track, pin=False),
                  )
@@ -4865,9 +5091,9 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
                  if can_be_enqueued(track)
              ]
              if queue_items:
-@@ -992,7 +1062,63 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -992,7 +1066,63 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          )
- 
+
      @handle_play_action(switched_off=SwitchedOffAction.RUN)
 -    async def _handle_play_media(  # noqa: C901, PLR0912, PLR0915
 +    async def _handle_play_media(
@@ -4930,7 +5156,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          self,
          queue_id: str,
          media: MediaItemType | ItemMapping | str | list[MediaItemType | ItemMapping | str],
-@@ -1003,6 +1129,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1003,6 +1133,8 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          sort_direction: SortDirection | None = None,
          shuffle: bool | None = None,
          start_position: float | None = None,
@@ -4939,7 +5165,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
      ) -> None:
          """
          Play media under the player's playback lock, without checking the caller's permissions.
-@@ -1020,9 +1148,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1020,9 +1152,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          :param start_position: Position in seconds to start an audiobook or episode at, instead
              of its resume position.
          """
@@ -4949,8 +5175,8 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if not (queue := self.get(queue_id)):
              raise PlayerUnavailableError(f"Queue {queue_id} is not available")
          queue_data = self._queue_data[queue_id]
-@@ -1035,6 +1160,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
- 
+@@ -1035,6 +1164,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+
          # the user requesting the playback; None for anonymous playback
          playback_user = get_current_user()
 +        requester = playback_user
@@ -4960,7 +5186,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          playback_userid = playback_user.user_id if playback_user else None
          if playback_user:
              self.logger.info(
-@@ -1094,7 +1223,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1094,7 +1227,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          # in some cases. This is defensive handling for that parser bug.
                          requested = media_from_dict(requested)  # type: ignore[unreachable]
                          self.logger.debug("Converted to: %s", type(requested))
@@ -4970,13 +5196,13 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
 +                            self.mass, requested, common_providers(requester, requester)
 +                        )
 +                    media_item = await self._resolve_play_media_entry(requested, requester)
- 
+
                      # an audiobook keeps the account it was started from, which the library item
                      # that can take its place no longer names
-@@ -1113,6 +1246,54 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1113,6 +1250,54 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                              QueueOption.NEXT,
                          )
- 
+
 +                    if not profile_settled:
 +                        if not self._starts_afresh(queue_data, option) and option in (
 +                            QueueOption.ADD,
@@ -5028,7 +5254,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
                      # the user picked this to play next, so it is inserted literally: a track on
                      # any queue, and any finite item on a dynamic queue
                      plays_next = option == QueueOption.NEXT and (
-@@ -1125,11 +1306,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1125,11 +1310,10 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          (is_dynamic_source(media_item) or (already_dynamic and not plays_next))
                          and option in (QueueOption.ADD, QueueOption.NEXT)
                          and not isinstance(media_item, BrowseFolder)
@@ -5042,7 +5268,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
                          if is_dynamic_source(media_item):
                              # a dynamic source can rest on more than its own provider (a radio
                              # on its seed), so the owner must be able to fetch it as well
-@@ -1231,16 +1411,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1231,16 +1415,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          # a dynamic playlist/station supplies its own tracks on demand; just mark it
                          # played. The queue goes dynamic below and the bounded pool seeds its batch from
                          # all sources, so there is no need to fetch a batch here.
@@ -5060,7 +5286,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
                      elif already_dynamic and not plays_next:
                          # feed the already-active pool: keep the finite item as a (materialized) source
                          if not isinstance(media_item, BrowseFolder):
-@@ -1286,7 +1457,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1286,7 +1461,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                              artist_tracks=artist_tracks.tracks if artist_tracks else None,
                              played_copy=played_copy,
                              start_position=start_position,
@@ -5070,10 +5296,10 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
                          media_items += resolved_items
                          if finite_parent is not None and resolved_items:
                              # record the finite parent as a source (kept for a later dynamic
-@@ -1296,14 +1469,27 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1296,14 +1473,27 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                          if plays_next:
                              play_next_items += resolved_items
- 
+
 -                except ProviderStreamLimitError:
 +                except InsufficientPermissions, ProviderStreamLimitError:
                      # the item is playable, its source is busy: the play is refused as a whole
@@ -5083,7 +5309,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
 +                        raise
                      self.logger.warning("Skipping %s: %s", item, err)
                      last_item_error = err
- 
+
 -        if reset_enqueued:
 +        if not source_items and not media_items:
 +            if last_item_error is not None:
@@ -5100,7 +5326,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              self._reset_enqueued_media_items(queue_data)
          # Use FIFO list to keep track of the last 10 played items
          queue_data.enqueued_media_items.extend(enqueued_items)
-@@ -1316,7 +1502,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1316,7 +1506,7 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # captured before the reassignment below replaces the local with the stored list
          added_sources = source_items
          # overwrite or append the queue's source items
@@ -5109,10 +5335,10 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if replace_sources:
              # the used-up sources go with the sources they were mixed with
              queue_data.retired_source_items = []
-@@ -1328,17 +1514,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1328,17 +1518,6 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # a queue that just gained or lost its dynamic source resolves smart shuffle differently
          queue.smart_shuffle_active = self.is_smart_shuffle_active(queue)
- 
+
 -        if last_item_error is not None and not added_sources and not media_items:
 -            # nothing the caller asked for survived; report why instead of staying silent,
 -            # but only after the queue's sources and shuffle have been settled above
@@ -5127,7 +5353,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
          if queue.is_dynamic:
              if replace_sources or added_sources:
                  # a queue that just became dynamic, or whose sources this enqueue replaced,
-@@ -1347,17 +1522,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1347,17 +1526,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                  # playlists as DYNAMIC seed(s). A queue that already was dynamic keeps its
                  # upcoming items and only gets the share of the added sources mixed in. A
                  # play-next insert changes no source, so it leaves the tail untouched.
@@ -5148,10 +5374,10 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              # only play-next items are inserted literally; the others are in the pool via their
              # source
              media_items = play_next_items
-@@ -1392,6 +1562,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1392,6 +1566,12 @@ class QueueLoaderMixin(_PlayerQueuesBase):
              requested_shuffle=shuffle,
          )
- 
+
 +    async def _require_queue_owner(self, userid: str) -> User:
 +        """Reject additions when the previous owner no longer exists."""
 +        if (owner := await self.mass.webserver.auth.get_user(userid)) is None:
@@ -5161,18 +5387,18 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
      async def _resolve_play_media_entry(
          self, entry: MediaItemType | ItemMapping | str, user: User | None
      ) -> MediaItemType | BrowseFolder:
-@@ -1508,7 +1684,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1508,7 +1688,9 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          """Return whether an enqueue starts the queue afresh, as anything but ADD does once it ended."""
          return not queue_data.items or (queue_data.queue.ended and option != QueueOption.ADD)
- 
+
 -    async def _enter_dynamic_mode(self, queue_id: str, option: QueueOption | None) -> None:
 +    async def _enter_dynamic_mode(
 +        self, queue_id: str, option: QueueOption | None, *, allowed: set[str] | None = None
 +    ) -> None:
          """
          (Re)build a queue's upcoming tail into a single bounded managed pool over all its sources.
- 
-@@ -1557,8 +1735,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+
+@@ -1557,8 +1739,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          self._set_transitioning(queue_id, True)
          play_action = ExitStack()
          try:
@@ -5186,9 +5412,9 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              )
              if option != QueueOption.REPLACE:
                  # the player may have moved on into the old tail during the fetch: what it holds,
-@@ -1629,7 +1810,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1629,7 +1814,11 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          self.update_next_item_on_player(queue_id)
- 
+
      async def _fill_rebuilt_pool(
 -        self, queue_id: str, preceding_items: list[QueueItem], start_playing: bool
 +        self,
@@ -5199,7 +5425,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
      ) -> list[ResolvedItem]:
          """
          Return the tracks of a queue's rebuilt managed pool, each with the source it came from.
-@@ -1640,21 +1825,24 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1640,21 +1829,24 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          :param queue_id: The queue whose pool is rebuilt.
          :param preceding_items: The queue items the tracks will be placed behind.
          :param start_playing: Whether playback starts on the batch.
@@ -5219,15 +5445,15 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
 -            queue_id, is_initial=False, preceding_items=preceding_items
 +            queue_id, is_initial=False, preceding_items=preceding_items, allowed=allowed
          )
- 
+
 -    async def _blend_into_tail(self, queue_id: str, sources: list[MediaItemType]) -> None:
 +    async def _blend_into_tail(
 +        self, queue_id: str, sources: list[MediaItemType], *, allowed: set[str] | None = None
 +    ) -> None:
          """
          Mix the share of sources just added to a dynamic queue into its upcoming items.
- 
-@@ -1669,13 +1857,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+
+@@ -1669,13 +1861,26 @@ class QueueLoaderMixin(_PlayerQueuesBase):
          # refill that hands out the same tracks
          self._set_transitioning(queue_id, True)
          try:
@@ -5255,7 +5481,7 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
              await self.load(
                  queue_id,
                  interleave_groups([queue_data.items[insert_at:], queue_items]),
-@@ -1891,7 +2092,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
+@@ -1891,7 +2096,29 @@ class QueueLoaderMixin(_PlayerQueuesBase):
                  self.logger.exception(
                      "Plugin %s failed to prepare the start of queue %s", plugin.name, queue_id
                  )
@@ -5283,8 +5509,8 @@ index ff744a60a642ef8945b7dd8384d2359721806f45..2079789d927ded3b48844084c4a9c128
 +    if allowed is None:
 +        return items
 +    return [replace(entry, item=require_catalogue_access(entry.item, allowed)) for entry in items]
- 
- 
+
+
  def _mixed_in_items(
 diff --git a/music_assistant/controllers/player_queues/state.py b/music_assistant/controllers/player_queues/state.py
 index 0a08efb3f4cd8719faa54757130c9a7969f675eb..e145bb738757d982abb066ea44b2fc8e9f4f0558 100644
@@ -5451,7 +5677,7 @@ index 79b92eecc2c18676efee0e02f31fa0d49d01dd2b..1b971ac7096869278e04d93592ff90bd
      async def _announce_through_members(
          self,
 diff --git a/music_assistant/controllers/streams/audio.py b/music_assistant/controllers/streams/audio.py
-index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c8b4eb70b 100644
+index fea9138b125dbfc3dd859160c73a422cb6905b9d..d3c44dcf390c738804ae94f5bc5cc51f1cdfbafd 100644
 --- a/music_assistant/controllers/streams/audio.py
 +++ b/music_assistant/controllers/streams/audio.py
 @@ -176,6 +176,7 @@ from music_assistant.helpers.audio import (
@@ -5478,7 +5704,32 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
          self.logger = logging.getLogger(f"{MASS_LOGGER_NAME}.streams.audio")
          # the gains of the items that play with Automatic normalization on an estimate
          self.item_gains = ItemGains()
-@@ -2639,6 +2642,9 @@ class StreamsAudio:
+@@ -1019,6 +1022,8 @@ class StreamsAudio:
+         fade_in: bool = False,
+         prefer_album_loudness: bool = False,
+         excluded_provider_instances: set[str] | None = None,
++        *,
++        exact_source: tuple[str, str] | None = None,
+     ) -> StreamDetails:
+         """
+         Get streamdetails for the given QueueItem.
+@@ -1032,6 +1037,7 @@ class StreamsAudio:
+         :param fade_in: Whether playback should fade in.
+         :param prefer_album_loudness: Whether album loudness should be preferred.
+         :param excluded_provider_instances: Provider instances to skip during this selection.
++        :param exact_source: Require this provider instance and item ID, without alternatives.
+         """
+         lock_key = (queue_item.queue_id, queue_item.queue_item_id)
+         if (details_lock := self._stream_details_locks.get(lock_key)) is None:
+@@ -1049,6 +1055,7 @@ class StreamsAudio:
+                 fade_in,
+                 prefer_album_loudness,
+                 excluded_provider_instances,
++                exact_source,
+             )
+             queue_item.streamdetails = streamdetails
+             self.mass.streams.audio_analysis.record_related_items(
+@@ -2639,6 +2646,9 @@ class StreamsAudio:
          # probe the audio. Append to the list published here rather than to whatever the
          # queue currently holds, so the entries of a producer that has since been replaced
          # end up in a list nobody reads instead of interleaving with the live one's.
@@ -5488,7 +5739,7 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
          flow_log = _FlowLog()
          replaced_log = pq_data.flow_mode_stream_log
          pq_data.flow_mode_stream_log = flow_log
-@@ -2874,6 +2880,14 @@ class StreamsAudio:
+@@ -2874,6 +2884,14 @@ class StreamsAudio:
                              raw_seek_position
                              + fade_in_share_seconds(timing_info) * track_playback_speed
                          )
@@ -5503,7 +5754,7 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
                  # no fade is credited to this track until one is really rendered below
                  self._report_crossfade_mode(
                      queue.queue_id,
-@@ -2893,6 +2907,7 @@ class StreamsAudio:
+@@ -2893,6 +2911,7 @@ class StreamsAudio:
                  bytes_written = 0
                  crossfade_buffer = bytearray()
                  first_chunk_received = False
@@ -5511,7 +5762,7 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
                  # the buffer this item plays from, as of its first chunk: a stop detaches it
                  # from the streamdetails before it releases it, which the duration writeback
                  # must see
-@@ -2925,6 +2940,11 @@ class StreamsAudio:
+@@ -2925,6 +2944,11 @@ class StreamsAudio:
                                  queue.display_name,
                              )
                              return
@@ -5523,7 +5774,7 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
                          total_chunks_received += 1
                          if not first_chunk_received:
                              first_chunk_received = True
-@@ -3168,6 +3188,10 @@ class StreamsAudio:
+@@ -3168,6 +3192,10 @@ class StreamsAudio:
 
                  #### HANDLE END OF TRACK
                  if not first_chunk_received:
@@ -5534,6 +5785,93 @@ index fea9138b125dbfc3dd859160c73a422cb6905b9d..11d4377476c79cde7cbb93f83fbca34c
                      self.logger.warning(
                          "Track %s (%s) on queue %s produced no audio data - skipping",
                          queue_track.name,
+@@ -3920,6 +3948,7 @@ class StreamsAudio:
+         fade_in: bool,
+         prefer_album_loudness: bool,
+         excluded_provider_instances: set[str] | None,
++        exact_source: tuple[str, str] | None = None,
+     ) -> StreamDetails:
+         """
+         Resolve streamdetails for the given QueueItem within its streamdetails lock.
+@@ -3929,6 +3958,7 @@ class StreamsAudio:
+         :param fade_in: Whether playback should fade in.
+         :param prefer_album_loudness: Whether album loudness should be preferred.
+         :param excluded_provider_instances: Provider instances to skip during this selection.
++        :param exact_source: Require this provider instance and item ID, without alternatives.
+         """
+         mass = self.mass
+         streamdetails: StreamDetails | None = None
+@@ -3956,6 +3986,11 @@ class StreamsAudio:
+         )
+         if (
+             queue_item.streamdetails
++            and (
++                exact_source is None
++                or (queue_item.streamdetails.provider, queue_item.streamdetails.item_id)
++                == exact_source
++            )
+             # cached details of an excluded instance are exactly what we select away from
+             and queue_item.streamdetails.provider not in excluded_provider_instances
+             # nor of a source that is no longer one of the playback user's; an account that
+@@ -4014,7 +4049,20 @@ class StreamsAudio:
+                     stand_ins=stand_ins,
+                 )
+
+-            candidates = streamdetail_candidates(allowed, sources.stand_ins)
++            candidates = streamdetail_candidates(
++                allowed, sources.stand_ins if exact_source is None else ()
++            )
++            if exact_source is not None:
++                # An origin pin is a ranking preference. A hard source restriction must
++                # also exclude sibling accounts and other editions on the same account.
++                candidates = [
++                    (mapping, provider)
++                    for mapping, provider in candidates
++                    if (mapping.provider_instance, mapping.item_id) == exact_source
++                    and provider.instance_id == exact_source[0]
++                ]
++                if not candidates:
++                    raise MediaNotFoundError("The requested recording is unavailable")
+             if not candidates and allowed is not None:
+                 # tell an item blocked by the user's music sources apart from one whose
+                 # sources are merely unreachable, by rebuilding without the restriction
+@@ -4024,6 +4072,7 @@ class StreamsAudio:
+                     raise MediaNotFoundError(msg, translation_key="media_not_available_for_user")
+             if (
+                 not candidates
++                and exact_source is None
+                 # a reselection around a source at its stream limit follows a selection that
+                 # searched already
+                 and not excluded_provider_instances
+@@ -4043,6 +4092,7 @@ class StreamsAudio:
+                 candidates = streamdetail_candidates(allowed, sources.stand_ins)
+             if (
+                 policy.upgrade_below is not None
++                and exact_source is None
+                 # a reselection around a source at its stream limit wants any copy that plays
+                 and not excluded_provider_instances
+                 and candidates
+@@ -4056,7 +4106,10 @@ class StreamsAudio:
+                 candidates, media_item
+             )
+
+-            if not streamdetails:
++            if not streamdetails or (
++                exact_source is not None
++                and (streamdetails.provider, streamdetails.item_id) != exact_source
++            ):
+                 msg = f"Unable to retrieve streamdetails for {queue_item.name} ({queue_item.uri})"
+                 raise MediaNotFoundError(msg)
+             if media_item.provider == "library":
+@@ -4327,7 +4380,7 @@ class StreamsAudio:
+                     user=user,
+                     may_release=partial(self._may_release_audio, queue_item),
+                     on_created=partial(self.mass.player_queues.register_audio_buffer, queue_item),
+-                    wanted=partial(self.mass.player_queues.wants_audio, queue_item),
++                    wanted=partial(self._wants_stream_slot, queue_item, consumer_connected),
+                 )
+             except AudioNotWanted:
+                 self.logger.debug(
 diff --git a/music_assistant/controllers/streams/controller.py b/music_assistant/controllers/streams/controller.py
 index 1e5fbe5c81e877b7aed4ce0b4152ea817a3f13fb..5c28bc5d88e73992221ccca6326b8ef2f62f97fb 100644
 --- a/music_assistant/controllers/streams/controller.py
@@ -8179,21 +8517,29 @@ index 1f779b4d532d137709a6ddf364fd96438e19885c..0259ce9acdf47d4713580574840b7b33
    "manifest": {
      "description": "Stream your personal music, audiobooks and podcasts via your Plex media server."
 diff --git a/music_assistant/providers/plex_connect/__init__.py b/music_assistant/providers/plex_connect/__init__.py
-index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d2ebb8beb 100644
+index 2f09e7992034342972e36a57c29b32eb19af14d1..83a265f150bfecdd5706151562dd1160fab0c6a1 100644
 --- a/music_assistant/providers/plex_connect/__init__.py
 +++ b/music_assistant/providers/plex_connect/__init__.py
-@@ -65,6 +65,9 @@ PIN_CHECK_INTERVAL = 2.5
+@@ -50,6 +50,7 @@ CONF_MASS_PLAYER_ID = "mass_player_id"
+ CONF_PLEX_PROVIDER_ID = "plex_provider_id"
+ CONF_PLAYER_NAME = "player_name"
+ CONF_DEVICE_CLASS = "device_class"
++CONF_TRUSTED_SPEAKER = "trusted_speaker"
+ CONF_PORT = "port"
+ # plex.tv device token, stored in setup_data (encrypted) once the player is linked
+ CONF_PLEXTV_TOKEN = "plextv_token"  # noqa: S105 - config key
+@@ -65,6 +66,9 @@ PIN_CHECK_INTERVAL = 2.5
  PORT_RANGE_START = 32500
  PORT_RANGE_ATTEMPTS = 100
- 
+
 +# Keep the saved-port probe and actual bind together across plugin instances.
 +_LISTENER_START_LOCK = asyncio.Lock()
 +
  # No special features needed for this plugin
  SUPPORTED_FEATURES: set[ProviderFeature] = set()
- 
-@@ -99,15 +102,14 @@ class PlexConnectProvider(PluginProvider):
- 
+
+@@ -99,15 +103,14 @@ class PlexConnectProvider(PluginProvider):
+
          self._plex_provider: PlexProvider | None = None
          self._player_instance: PlayerRemoteInstance | None = None
 -        # the player the instance was set up for, which a later merge may take in
@@ -8208,12 +8554,26 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +        self._instance_lock = asyncio.Lock()
 +        self._instance_player_id: str | None = None
          self._availability: PlayerAvailabilityTracker
- 
+
      async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
-@@ -160,11 +162,7 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -115,6 +118,13 @@ class PlexConnectProvider(PluginProvider):
+         linked = bool(self.get_setup_value(CONF_PLEXTV_TOKEN))
+         return (*self._option_entries(), *self._plextv_link_entries(linked=linked))
+
++    async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
++        """Apply a trust change without restarting the listener or losing playback."""
++        trust_key = f"values/{CONF_TRUSTED_SPEAKER}"
++        if trust_key in changed_keys and self._player_instance and self._player_instance.server:
++            self._player_instance.server.withdraw_sharing()
++        await super().update_config(config, changed_keys - {trust_key})
++
+     async def handle_config_action(self, action: str) -> tuple[ConfigEntry, ...]:
+         """
+         Handle a plex.tv link action button press from this provider's options.
+@@ -160,11 +170,7 @@ class PlexConnectProvider(PluginProvider):
+
          self.logger.debug("Plex provider %s is ready", self.plex_provider_id)
- 
+
 -        # Subscribe to player events first; the availability check below must follow
 -        # without an await, so the tracker and the check see the same player state
          self._availability = PlayerAvailabilityTracker(self.mass)
@@ -8222,8 +8582,8 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
          self._on_unload_callbacks.append(
              self.mass.subscribe(
                  self._on_mass_player_event,
-@@ -174,9 +172,7 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -174,9 +180,7 @@ class PlexConnectProvider(PluginProvider):
+
          # Now try to setup the player instance
          if get_available_player(self.mass, self._player_id) is None:
 -            self.logger.info(
@@ -8233,7 +8593,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
          else:
              # Setup the player instance immediately
              await self._setup_player_instance()
-@@ -188,14 +184,10 @@ class PlexConnectProvider(PluginProvider):
+@@ -188,14 +192,10 @@ class PlexConnectProvider(PluginProvider):
          :param is_removed: Whether the provider is being removed.
          """
          self._stop_called = True
@@ -8249,13 +8609,13 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +            callback()
 +        self._on_unload_callbacks.clear()
 +        await self._teardown_player_instance()
- 
+
          if is_removed:
              try:
-@@ -206,19 +198,9 @@ class PlexConnectProvider(PluginProvider):
+@@ -206,21 +206,25 @@ class PlexConnectProvider(PluginProvider):
                      "Timed out removing this player from plex.tv during provider removal"
                  )
- 
+
 -        # Stop player instance
 -        if self._player_instance:
 -            await self._player_instance.stop()
@@ -8271,9 +8631,38 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 -        """Return the id the connected player answers to now, also after it was merged."""
 +        """Return the player's current ID after a merge."""
          return self.mass.players.resolve_player_id(self.mass_player_id)
- 
+
++    def _sharing_enabled(self, player_id: str) -> bool:
++        """Check the saved opt-in on this exact receiver, never a merge successor."""
++        return (
++            not self._is_stopping()
++            and player_id == self.mass_player_id == self._player_id
++            and self._instance_player_id == player_id
++            and self.mass.get_provider(self.instance_id) is self
++            and self.mass.get_provider(self.plex_provider_id) is self._plex_provider
++            and self.mass.config.get_raw_provider_config_value(
++                self.instance_id, CONF_TRUSTED_SPEAKER
++            )
++            is True
++        )
++
      def _option_entries(self) -> tuple[ConfigEntry, ...]:
-@@ -394,7 +376,9 @@ class PlexConnectProvider(PluginProvider):
+         """Return the editable option entries for this instance."""
+         return (
+@@ -245,6 +249,12 @@ class PlexConnectProvider(PluginProvider):
+                     ConfigValueOption("cloud"),
+                 ],
+             ),
++            ConfigEntry(key="trusted_speaker_warning", type=ConfigEntryType.ALERT, required=False),
++            ConfigEntry(
++                key=CONF_TRUSTED_SPEAKER,
++                type=ConfigEntryType.BOOLEAN,
++                default_value=False,
++            ),
+             ConfigEntry(
+                 key=CONF_PORT,
+                 type=ConfigEntryType.INTEGER,
+@@ -394,7 +404,9 @@ class PlexConnectProvider(PluginProvider):
          player = self.mass.players.get_player(self._player_id)
          player_name = self.custom_player_name or (player.name if player else "Music Assistant")
          identity = PlexTvIdentity(
@@ -8284,8 +8673,8 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              name=player_name,
              version=build_version(self.mass.version),
          )
-@@ -402,6 +386,8 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -402,6 +414,8 @@ class PlexConnectProvider(PluginProvider):
+
      async def _register_on_plextv(self) -> None:
          """Verify the plex.tv registration and (re)publish this player's connection URI."""
 +        if self._is_stopping():
@@ -8293,7 +8682,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
          token = self._plextv_token()
          if not token:
              self.logger.debug(
-@@ -415,6 +401,8 @@ class PlexConnectProvider(PluginProvider):
+@@ -415,6 +429,8 @@ class PlexConnectProvider(PluginProvider):
          try:
              client = self._plextv_client()
              device_id = await client.get_device_id(token)
@@ -8302,7 +8691,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              if not device_id:
                  self.logger.warning(
                      "This player is missing from the plex.tv device registry - "
-@@ -424,6 +412,8 @@ class PlexConnectProvider(PluginProvider):
+@@ -424,6 +440,8 @@ class PlexConnectProvider(PluginProvider):
              self._plextv_device_id = device_id
              uri = f"http://{format_ip_for_url(self.mass.streams.publish_ip)}:{self._allocated_port}"
              await client.publish_connection(token, device_id, uri)
@@ -8311,7 +8700,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              self.logger.info("Published plex.tv connection %s for Plexamp mobile discovery", uri)
          except PlexTvAuthError:
              self.logger.warning(
-@@ -475,14 +465,14 @@ class PlexConnectProvider(PluginProvider):
+@@ -475,14 +493,14 @@ class PlexConnectProvider(PluginProvider):
          # Probe on IPv4 all-interfaces, matching how the remote control server binds
          if isinstance(configured_port, int) and not await is_port_in_use(
              configured_port,
@@ -8319,7 +8708,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +            host="0.0.0.0",  # noqa: S104 - probe matches the LAN listener
          ):
              return configured_port
- 
+
          port = await select_free_port(
              PORT_RANGE_START,
              PORT_RANGE_START + PORT_RANGE_ATTEMPTS,
@@ -8328,8 +8717,8 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
          )
          if port != configured_port:
              try:
-@@ -493,6 +483,16 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -493,6 +511,16 @@ class PlexConnectProvider(PluginProvider):
+
      async def _setup_player_instance(self) -> None:
          """Set up the Plex remote control instance for the player."""
 +        async with self._instance_lock:
@@ -8345,23 +8734,23 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
          # Don't create duplicate instances
          if self._player_instance:
              self.logger.debug("Player instance already exists, skipping setup")
-@@ -504,19 +504,20 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -504,37 +532,48 @@ class PlexConnectProvider(PluginProvider):
+
          player = self.mass.players.get_player(self._player_id)
          if not player:
 -            self.logger.warning("Player %s not found", self._player_id)
 +            self.logger.warning("Player %s not found", self.mass_player_id)
              return
- 
+
          # Resolve the long-term port for this instance (persisted across restarts)
          if not self._allocated_port:
              self._allocated_port = await self._resolve_port()
 +        if self._is_stopping():
 +            return
- 
+
          # Use custom name if provided, otherwise use player's display name
          player_name = self.custom_player_name or player.name
- 
+
          # Create remote control instance
 -        self._instance_player_id = player.player_id
 -        self._player_instance = PlayerRemoteInstance(
@@ -8369,9 +8758,12 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              plex_provider=self._plex_provider,
              ma_player_id=player.player_id,
              player_name=player_name,
-@@ -526,15 +527,24 @@ class PlexConnectProvider(PluginProvider):
+             port=self._allocated_port,
+             device_class=self.device_class,
+             remote_control=True,
++            sharing_enabled=self._sharing_enabled,
          )
- 
+
          try:
 -            await self._player_instance.start()
 +            await instance.start()
@@ -8395,10 +8787,10 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              self.logger.exception("Failed to start Plex remote control")
 -            self._player_instance = None
              return
- 
+
          # (Re)publish the plex.tv registration in the background (never blocks startup)
-@@ -542,39 +552,49 @@ class PlexConnectProvider(PluginProvider):
- 
+@@ -542,39 +581,55 @@ class PlexConnectProvider(PluginProvider):
+
      async def _teardown_player_instance(self) -> None:
          """Tear down the Plex remote control instance."""
 -        if self._player_instance:
@@ -8413,7 +8805,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              self._player_instance = None
 +            if instance:
 +                await instance.stop()
- 
+
      async def _restart_player_instance(self) -> None:
 -        """Start the Plex remote control instance again, on the player it is connected to now."""
 +        """Follow a player merge through the guarded instance lifecycle."""
@@ -8421,12 +8813,12 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 -        if get_available_player(self.mass, self._player_id) is not None:
 +        if not self._is_stopping() and get_available_player(self.mass, self._player_id):
              await self._setup_player_instance()
- 
+
      def _on_mass_player_event(self, event: MassEvent) -> None:
          """
 -        Handle player added/updated/removed events.
 +        Handle player added/removed events.
- 
+
          :param event: The event that occurred.
          """
 +        if self._is_stopping():
@@ -8436,6 +8828,12 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
              return
 -
 -        # a removal passes the tracker too, so the player's return is recognized
++        if (
++            self._player_instance
++            and (server := self._player_instance.server)
++            and (event.event == EventType.PLAYER_REMOVED or not server.can_share_player(player_id))
++        ):
++            server.withdraw_sharing()
          came_available = self._availability.became_available(event)
          if event.event == EventType.PLAYER_REMOVED:
              if event.object_id != player_id:
@@ -8446,7 +8844,7 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 -            self.logger.info("Player %s removed, stopping Plex Connect", player_id)
 +            self.logger.info("Player %s removed, stopping Plex Connect", self.mass_player_id)
              self.mass.create_task(self._teardown_player_instance())
- 
+
          elif came_available:
 -            # Player came online - start the instance (if not already running)
 +            # Player was added - start the instance (if not already running)
@@ -8460,10 +8858,10 @@ index 2f09e7992034342972e36a57c29b32eb19af14d1..7fef19d5465efee4188f62dd3895860d
 +        return self._stop_called or self.unloading
 diff --git a/music_assistant/providers/plex_connect/access.py b/music_assistant/providers/plex_connect/access.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3ab4f21d0
+index 0000000000000000000000000000000000000000..c741f858d34153bc82d994c114acb45a4dfcdd19
 --- /dev/null
 +++ b/music_assistant/providers/plex_connect/access.py
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,756 @@
 +"""Resolve a Companion request against the configured PMS and MA music sources."""
 +
 +from __future__ import annotations
@@ -8472,7 +8870,7 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +import json
 +import re
 +import secrets
-+from dataclasses import dataclass
++from dataclasses import dataclass, field
 +from typing import TYPE_CHECKING, Any, cast
 +from urllib.parse import unquote
 +
@@ -8556,6 +8954,18 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +
 +
 +@dataclass(frozen=True, slots=True)
++class AppliedTrack:
++    """Provenance at verified enqueue, independent of MA's later metadata refreshes."""
++
++    player_id: str
++    instance: str
++    section: int
++    machine: str
++    key: str
++    owner: str | None
++
++
++@dataclass(frozen=True, slots=True)
 +class PlaybackBinding:
 +    """One verified queue generation. Never retain a controller's credential."""
 +
@@ -8563,6 +8973,7 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +    sources: tuple[PlexProvider, ...]
 +    client: PlayerQueueClient
 +    identity: tuple[str, str] | None = None
++    applied: dict[str, AppliedTrack] = field(default_factory=dict, compare=False, repr=False)
 +
 +    def same_account(self, other: PlaybackBinding) -> bool:
 +        """Require the same MA listener, Plex profile and live source instances."""
@@ -8623,12 +9034,28 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +        data = self.sources[0].mass.player_queues.queue_data_or_none(player_id)
 +        if not data or data.userid != self.userid or len(data.items) != start + len(tracks):
 +            raise PlaybackDenied
++        applied: dict[str, AppliedTrack] = {}
++        access = music_sources_access(self.sources[0].mass) if self.identity else {}
 +        for item, track in zip(data.items[start:], tracks, strict=True):
 +            if (
 +                item.userid != self.userid
 +                or plex_key_for_item(item.media_item, track.provider) != track.item_id
 +            ):
 +                raise PlaybackDenied
++            if self.userid and self.identity:
++                source = next((p for p in self.sources if p.instance_id == track.provider), None)
++                if not source or source.instance_id not in access:
++                    raise PlaybackDenied
++                record = access[source.instance_id]
++                applied[item.queue_item_id] = AppliedTrack(
++                    player_id,
++                    source.instance_id,
++                    source._plex_library.key,
++                    source._plex_server.machineIdentifier,
++                    track.item_id,
++                    record.owner if record else None,
++                )
++        self.applied.update(applied)
 +
 +    async def track(self, item: Any) -> Track:
 +        """Keep the exact section and edition when resolving through MA's provider cache."""
@@ -8747,6 +9174,28 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +    )
 +
 +
++def credential_present_outside_plex_fields(request: web.Request) -> bool:
++    """Reject ambiguous credentials rather than picking one or falling back to sharing."""
++    return any(
++        "token" in key.lower() or key.lower() in {"authorization", "proxy-authorization"}
++        for key in (
++            *(k for k in request.headers if k.lower() != "x-plex-token"),
++            *(k for k in request.query if k not in ("token", "X-Plex-Token")),
++            *request.cookies,
++        )
++    )
++
++
++def credential_present(request: web.Request) -> bool:
++    """Never reinterpret an attempted authentication as a shared operation."""
++    return (
++        "token" in request.query
++        or "X-Plex-Token" in request.headers
++        or "X-Plex-Token" in request.query
++        or credential_present_outside_plex_fields(request)
++    )
++
++
 +async def authorize(
 +    provider: PlexProvider,
 +    player_id: str,
@@ -8755,14 +9204,14 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +    check: IdentityCheck,
 +) -> tuple[PlaybackBinding, User | None]:
 +    """Bind a verified Plex account to exactly one MA owner on this server."""
-+    check.credential_present = (
-+        "token" in request.query
-+        or "X-Plex-Token" in request.headers
-+        or "X-Plex-Token" in request.query
-+    )
++    check.credential_present = credential_present(request)
 +    machine = provider._plex_server.machineIdentifier
 +    if (
 +        not machine
++        or request.headers.getall(
++            "X-Plex-Target-Client-Identifier", [headers["X-Plex-Client-Identifier"]]
++        )
++        != [headers["X-Plex-Client-Identifier"]]
 +        or request.query.getall("providerIdentifier", ["com.plexapp.plugins.library"])
 +        != ["com.plexapp.plugins.library"]
 +        or any(
@@ -8771,12 +9220,16 @@ index 0000000000000000000000000000000000000000..d5b414a76c5b5beb556c10e6162e74c3
 +        )
 +    ):
 +        raise PlaybackDenied
-+    credentials = request.query.getall("token", [])
-+    if not credentials:
-+        credentials = request.headers.getall("X-Plex-Token", []) + request.query.getall(
-+            "X-Plex-Token", []
-+        )
-+    if len(credentials) > 1 or (credentials and not re.fullmatch(r"[!-~]{1,2048}", credentials[0])):
++    credentials = (
++        request.query.getall("token", [])
++        + request.headers.getall("X-Plex-Token", [])
++        + request.query.getall("X-Plex-Token", [])
++    )
++    if (
++        len(credentials) > 1
++        or (credentials and not re.fullmatch(r"[!-~]{1,2048}", credentials[0]))
++        or credential_present_outside_plex_fields(request)
++    ):
 +        raise PlaybackDenied
 +
 +    mass = provider.mass
@@ -10902,10 +11355,10 @@ index 99e28a08b18f6e8773de3fa2e52d010c39da9086..19a6e268f3873442b9ec5fbf6c07754a
 +        except Exception as e:  # noqa: BLE001 - isolate event bus from failed broadcasts
 +            LOGGER.debug("Error broadcasting timeline: %s", type(e).__name__)
 diff --git a/music_assistant/providers/plex_connect/server.py b/music_assistant/providers/plex_connect/server.py
-index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645d4c7d12c 100644
+index 99d72b1963d24bb8c2e069737489e7312d4a4ece..b20a3f3725d7495d59278807879c47537f8cae83 100644
 --- a/music_assistant/providers/plex_connect/server.py
 +++ b/music_assistant/providers/plex_connect/server.py
-@@ -2,28 +2,44 @@
+@@ -2,28 +2,50 @@
 
  from __future__ import annotations
 
@@ -10919,6 +11372,8 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 -from typing import TYPE_CHECKING
 -
 -from aiohttp import web
+-from music_assistant_models.enums import EventType
+-
 +import weakref
 +from collections.abc import Awaitable, Callable
 +from contextlib import suppress
@@ -10927,24 +11382,30 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +
 +import requests
 +from aiohttp import ClientError, web
- from music_assistant_models.enums import EventType
-+from music_assistant_models.errors import InsufficientPermissions, MediaNotFoundError
++from music_assistant_models.enums import EventType, PlayerType
++from music_assistant_models.errors import (
++    InsufficientPermissions,
++    MediaNotFoundError,
++    MusicAssistantError,
++)
 +from plexapi.exceptions import BadRequest, NotFound
-
++
 +from music_assistant.controllers.webserver.helpers.auth_middleware import user_auth_context
  from music_assistant.providers.plex.helpers import compute_client_id
 
-+from .access import IdentityCheck, PlaybackBinding, PlaybackDenied, authorize
++from .access import IdentityCheck, PlaybackBinding, PlaybackDenied, authorize, credential_present
  from .gdm import PlexGDMAdvertiser
  from .playback import PlaybackMixin
  from .plextv import build_version
 +from .queue_client import PlayerQueueClient
  from .queue_commands import QueueCommandsMixin
  from .queue_sync import QueueSyncMixin
++from .shared import SharedRequest
  from .timeline import TimelineMixin
 
  if TYPE_CHECKING:
 +    from music_assistant_models.auth import User
++    from music_assistant_models.player_queue import PlayerQueue
 +
      from music_assistant.providers.plex import PlexProvider
 
@@ -10954,10 +11415,19 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 
 
  class PlayerRemoteInstance:
-@@ -55,15 +71,31 @@ class PlayerRemoteInstance:
+@@ -37,6 +59,7 @@ class PlayerRemoteInstance:
+         port: int,
+         device_class: str = "speaker",
+         remote_control: bool = False,
++        sharing_enabled: Callable[[str], bool] | None = None,
+     ) -> None:
+         """
+         Initialize player remote instance.
+@@ -55,15 +78,32 @@ class PlayerRemoteInstance:
          self.port = port
          self.device_class = device_class
          self.remote_control = remote_control
++        self.sharing_enabled = sharing_enabled
 +        self._lifecycle_lock = asyncio.Lock()
 
          self.client_id = compute_client_id(plex_provider.instance_id, ma_player_id)
@@ -10989,7 +11459,15 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
          if self.remote_control:
              LOGGER.info(
                  "Created PlexServer for '%s' with client ID: %s", self.player_name, self.client_id
-@@ -97,14 +129,17 @@ class PlayerRemoteInstance:
+@@ -75,6 +115,7 @@ class PlayerRemoteInstance:
+                 client_id=self.client_id,
+                 ma_player_id=self.ma_player_id,
+                 device_class=self.device_class,
++                sharing_enabled=self.sharing_enabled,
+             )
+             LOGGER.info(
+                 "Remote control server for '%s' bound to MA player: %s",
+@@ -97,14 +138,17 @@ class PlayerRemoteInstance:
 
              LOGGER.info("Player '%s' is now discoverable on port %s", self.player_name, self.port)
 
@@ -11014,7 +11492,15 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 
              LOGGER.info("Stopped remote control for player '%s'", self.player_name)
 
-@@ -130,7 +165,6 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -119,6 +163,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+         client_id: str | None = None,
+         ma_player_id: str | None = None,
+         device_class: str = "speaker",
++        sharing_enabled: Callable[[str], bool] | None = None,
+     ) -> None:
+         """
+         Initialize remote control server.
+@@ -130,7 +175,6 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          :param device_class: Device class (speaker, phone, tablet, stb, tv, pc, cloud).
          """
          self.provider = plex_provider
@@ -11022,7 +11508,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
          self.port = port
          self.client_id = client_id or plex_provider.instance_id
          self.device_class = device_class
-@@ -138,6 +172,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -138,6 +182,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          self.subscriptions: dict[str, dict[str, object]] = {}
          self.runner: web.AppRunner | None = None
          self.http_site: web.TCPSite | None = None
@@ -11030,7 +11516,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 
          # Play queue tracking (Plex-specific state that doesn't exist in MA)
          self.play_queue_id: str | None = None
-@@ -147,66 +182,64 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -147,66 +192,102 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          # Track MA queue state to detect when we need to sync to Plex
          self._last_synced_ma_queue_length: int = 0
          self._last_synced_ma_queue_keys: list[str] = []
@@ -11068,6 +11554,12 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +        # must use the advertised player identity without mutating that shared object.
 +        self._default_client = PlayerQueueClient(plex_provider._plex_server, self.headers)
 +        self._binding: PlaybackBinding | None = None
++        self.sharing_enabled = sharing_enabled
++        self.shared_binding: PlaybackBinding | None = None
++        self.shared_queue: PlayerQueue | None = None
++        self.shared_session: str | None = None
++        self.shared_commands: set[tuple[str, int]] = set()
++        self._revocation_epoch = 0
 +        self._command_lock = asyncio.Lock()
 +        self._identity_log_times: dict[tuple[str, bool, str], float] = {}
 +        self._identity_logs_left = 32
@@ -11137,10 +11629,42 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 -        LOGGER.info("Plex remote control server stopped")
 +        async with self._lifecycle_lock:
 +            await self._cleanup_http_server()
++
++    def withdraw_sharing(self) -> None:
++        """Forget shared eligibility and cancel any pending grant."""
++        self._revocation_epoch += 1
++        self.shared_binding = None
++        self.shared_queue = None
++        self.shared_session = None
++
++    def can_share_player(self, player_id: str) -> bool:
++        """Require the configured physical player itself, never its group or replacement."""
++        players = self.provider.mass.players
++        player = self.player
++        return bool(
++            self.sharing_enabled
++            and self.sharing_enabled(player_id)
++            and self._ma_player_id == player_id
++            and player
++            and players.get_player(player_id) is player
++            and player.player_id == player_id
++            and player.type == PlayerType.PLAYER
++            and player.enabled
++            and player.available
++            and not player.offline_by_power_control
++            and not player.hide_in_ui
++            and not player.private
++            and not player.session_only
++            and not player.synced_to
++            and not player.active_group
++            and not player.static_group_members
++            and not any(member != player_id for member in player.group_members)
++            and players.get_playback_owner(player) is player
++        )
 
      async def handle_root(self, request: web.Request) -> web.Response:
          """Handle root endpoint - return basic player info."""
-@@ -240,7 +273,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -240,7 +321,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
              "last_update": time.time(),
          }
 
@@ -11149,7 +11673,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
          await self._send_timeline(client_id)
          return web.Response(status=200)
 
-@@ -249,7 +282,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -249,7 +330,7 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          client_id = request.headers.get("X-Plex-Client-Identifier")
          if client_id in self.subscriptions:
              del self.subscriptions[client_id]
@@ -11158,7 +11682,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
          return web.Response(status=200)
 
      async def handle_poll(self, request: web.Request) -> web.Response:
-@@ -261,8 +294,21 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -261,8 +342,26 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          if client_id and client_id in self.subscriptions:
              self.subscriptions[client_id]["last_update"] = time.time()
 
@@ -11169,19 +11693,24 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +            self._log_followup(request, "poll")
 +            try:
 +                with user_auth_context(None):
++                    if self.sharing_enabled and not credential_present(request):
++                        return await self._shared_request(request, "poll", self._ma_player_id)
 +                    candidate, _ = await self._authorize(self._ma_player_id, request, "poll")
 +                    await candidate.check_owner(self._ma_player_id)
 +                    self._check_snapshot(self._ma_player_id)
 +                    viewer = candidate
-+            except InsufficientPermissions, ClientError, OSError:
-+                pass  # Discovery still gets the minimal speaker state.
++                    LOGGER.debug("Plex poll: authenticated")
++            except MusicAssistantError, ClientError, OSError:
++                LOGGER.debug("Plex poll: denied")
++            except Exception as err:  # noqa: BLE001 - upstream errors may contain private data
++                LOGGER.warning("Plex poll: denied (%s)", type(err).__name__)
          timeline_xml = await self._build_timeline_xml(
 -            include_metadata=include_metadata, command_id=command_id
 +            include_metadata=include_metadata, command_id=command_id, viewer=viewer
          )
          return web.Response(
              text=timeline_xml,
-@@ -326,6 +372,270 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -326,6 +425,361 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
              text=xml, content_type="text/xml", headers={"Access-Control-Allow-Origin": "*"}
          )
 
@@ -11270,6 +11799,66 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +                    check.outcome,
 +                )
 +
++    async def _shared_request(
++        self, request: web.Request, command: str, player_id: str
++    ) -> web.Response:
++        """Capture the generation before waiting behind a concurrent handoff."""
++        if not self._binding:
++            raise PlaybackDenied
++        operation = SharedRequest(self, self._binding, player_id, command, request)
++        async with self._command_lock:
++            response = await operation.execute()
++        LOGGER.debug("Plex %s: opted-in shared control", command)
++        return response
++
++    def _revoke_shared_access(self, user: User) -> None:
++        """Invalidate the grant even if a disabled account is later re-enabled."""
++        if self.shared_binding and self.shared_binding.userid == user.user_id:
++            self.withdraw_sharing()
++        else:
++            self._revocation_epoch += 1
++
++    def _grant_sharing(
++        self, binding: PlaybackBinding, player_id: str, epoch: int, starts: bool
++    ) -> None:
++        """Only an authenticated handoff can open a grant. A refresh may retain its prefix."""
++        previous, queue, session = self.shared_binding, self.shared_queue, self.shared_session
++        self.shared_binding = None
++        self.shared_queue = None
++        self.shared_session = None
++        if (
++            not binding.userid
++            or not binding.identity
++            or epoch != self._revocation_epoch
++            or not self.can_share_player(player_id)
++            or not self._bound_item_ids
++            or not (data := self.provider.mass.player_queues.queue_data_or_none(player_id))
++            or not data.session_id
++        ):
++            return
++        if not starts:
++            if (
++                not previous
++                or queue is not data.queue
++                or session != data.session_id
++                or not previous.same_account(binding)
++            ):
++                return
++            retained = {
++                key: previous.applied[key]
++                for key in self._bound_item_ids
++                if key in previous.applied
++            }
++            refreshed = {**retained, **binding.applied}
++            if tuple(refreshed) != self._bound_item_ids:
++                return
++            binding.applied.clear()
++            binding.applied.update(refreshed)
++        if tuple(binding.applied) == self._bound_item_ids:
++            self.shared_binding = binding
++            self.shared_queue = data.queue
++            self.shared_session = data.session_id
++
 +    def _guarded(self, handler: Handler, command: str = "playback") -> Handler:
 +        """Serialize commands per speaker and authenticate every private queue operation."""
 +        starts = handler in (self.handle_play_media, self.handle_create_play_queue)
@@ -11283,6 +11872,24 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +                != self.client_id
 +            ):
 +                return web.Response(status=404)
++            if (
++                not edits
++                and self.sharing_enabled
++                and self._binding
++                and self._binding.userid
++                and not credential_present(request)
++            ):
++                self._log_followup(request, command)
++                try:
++                    with user_auth_context(None):
++                        return await self._shared_request(request, command, player_id)
++                except MusicAssistantError, ClientError, OSError:
++                    LOGGER.debug("Plex %s: denied", command)
++                    return web.Response(status=403, text="Playback denied")
++                except Exception as err:  # noqa: BLE001 - do not log private stream errors
++                    LOGGER.error("Plex shared control failed (%s)", type(err).__name__)
++                    return web.Response(status=500, text="Internal error")
++            epoch = self._revocation_epoch
 +            async with self._command_lock:
 +                if not starts:
 +                    self._log_followup(request, command)
@@ -11290,7 +11897,13 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +                    with user_auth_context(None):
 +                        binding, user = await self._authorize(player_id, request, command)
 +                        if not edits:
-+                            return await self._apply_control(handler, request, binding, player_id)
++                            response = await self._apply_control(
++                                handler, request, binding, player_id
++                            )
++                            LOGGER.debug(
++                                "Plex %s: %s", command, "authenticated" if user else "public"
++                            )
++                            return response
 +                        with user_auth_context(user):
 +                            async with self._queue_sync_lock:
 +                                if not starts:
@@ -11298,6 +11911,13 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +                                    await binding.check_owner(player_id)
 +                                    self._check_snapshot(player_id)
 +                                response = await self._apply_command(handler, request, binding)
++                                if response.status == 200:
++                                    LOGGER.debug(
++                                        "Plex %s: %s",
++                                        command,
++                                        "authenticated" if user else "public",
++                                    )
++                                    self._grant_sharing(binding, player_id, epoch, starts)
 +                                if starts and response.status == 200:
 +                                    self._start_probe(request, response)
 +                                return response
@@ -11452,7 +12072,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
      def _setup_routes(self) -> None:
          """Set up all HTTP endpoints."""
          self.app.router.add_get("/", self.handle_root)
-@@ -334,20 +644,82 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
+@@ -334,20 +788,89 @@ class PlexRemoteControlServer(QueueCommandsMixin, PlaybackMixin, QueueSyncMixin,
          self.app.router.add_get("/player/timeline/unsubscribe", self.handle_unsubscribe)
          self.app.router.add_get("/player/timeline/poll", self.handle_poll)
 
@@ -11502,6 +12122,11 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +        LOGGER.info("Plex remote control server started on HTTP port %s", self.port)
 +
 +        if self._ma_player_id:
++            self._unsub_callbacks.append(
++                self.provider.mass.webserver.auth.subscribe_user_access_revoked(
++                    self._revoke_shared_access
++                )
++            )
 +            self._set_reporters((self.provider,))
 +            self._unsub_callbacks.append(
 +                self.provider.mass.subscribe(
@@ -11528,6 +12153,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +
 +    async def _cleanup_http_server(self) -> None:
 +        """Release registered sites once, including partially initialized listeners."""
++        self.withdraw_sharing()
 +        callbacks, self._unsub_callbacks = self._unsub_callbacks, []
 +        runner, self.runner = self.runner, None
 +        self.http_site = None
@@ -11538,6 +12164,7 @@ index 99d72b1963d24bb8c2e069737489e7312d4a4ece..d7273d2fafae4c0fe92fce861f721645
 +            if runner:
 +                await runner.cleanup()
 +            async with self._queue_sync_lock:
++                self.withdraw_sharing()
 +                self._binding = None
 +                self._clear_probe()
 +                self._bound_item_ids = ()
@@ -11660,7 +12287,7 @@ index 43c0fac99508b2a13a13d38242bd51a71359029a..3b383002720b9c980c3186d8099a0328
      def _play_queue_params(self) -> dict[str, str]:
          """
 diff --git a/music_assistant/translations/en.json b/music_assistant/translations/en.json
-index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..bcecb0d941651c86e876b2b776793713c97d3bc2 100644
+index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..d4cecc9dac3d4cb506dbf6e8d8324c7247a82d27 100644
 --- a/music_assistant/translations/en.json
 +++ b/music_assistant/translations/en.json
 @@ -957,6 +957,14 @@
@@ -11745,6 +12372,20 @@ index 8ff45200a09db9b8bcd98b5321d2d1c800e5e347..bcecb0d941651c86e876b2b776793713
    "provider.plex.setup_flow.server.description": "Enter the address of your Plex Media Server, or confirm the discovered one.",
    "provider.plex.setup_flow.server.title": "Plex server details",
    "provider.plex_connect.config_entries.complete_link.action_label": "I have entered the code",
+@@ -2534,9 +2574,13 @@
+   "provider.plex_connect.config_entries.start_link_new.action_label": "Get a new plex.tv code",
+   "provider.plex_connect.config_entries.start_link_new.description": "Discards the current code and requests a fresh one from plex.tv.",
+   "provider.plex_connect.config_entries.start_link_new.label": "Request a new link code",
++  "provider.plex_connect.config_entries.trusted_speaker.description": "I accept this exposure for this speaker. Save, then start playback from Plexamp on this ungrouped speaker. New music and queue edits still require authorization. Switch off and save to withdraw access immediately.",
++  "provider.plex_connect.config_entries.trusted_speaker.label": "Trusted speaker — allow shared playback controls",
++  "provider.plex_connect.config_entries.trusted_speaker_warning.label": "Privacy warning: If enabled, anyone who can reach this Companion receiver can see the current title, Plex server and track identifiers, progress and playback state, even for private music. They can pause, resume, stop, seek and skip through the existing queue. This does not authenticate listeners or restrict access to your local network.",
+   "provider.plex_connect.config_entries.unlink.action_label": "Unlink from plex.tv",
+   "provider.plex_connect.config_entries.unlink.description": "Forget the plex.tv device token for this player. The device entry can also be removed from your Plex account's authorized devices.",
+   "provider.plex_connect.config_entries.unlink.label": "Unlink from plex.tv",
++  "provider.plex_connect.errors.disable_sharing_required": "Turn off shared playback controls in this plugin's settings before changing the player or Plex music source.",
+   "provider.plex_connect.errors.plextv_unlink_required": "Unlink from plex.tv in this plugin's settings before changing the player or Plex music source.",
+   "provider.plex_connect.manifest.description": "Makes a Music Assistant player appear as a device in the official Plex apps.",
+   "provider.plex_connect.setup_flow.abort.no_players": "No players are available yet. Add a player to Music Assistant first, then try again.",
 diff --git a/music_assistant/controllers/music/media/albums.py b/music_assistant/controllers/music/media/albums.py
 index 704f24807dc8266983c1692596bbdc3e447d24c6..c2eb463f908195f0a30d32b6e321fa5e850d15dd 100644
 --- a/music_assistant/controllers/music/media/albums.py
@@ -11841,3 +12482,404 @@ index bb342eff6a02f5e10e17dbd568a1e7f637ebfdc9..abc896db25847604fe5a816ded383f63
          self._attr_session_only = is_standalone
 
      def _on_group_changed(self, new_group: SendspinGroup) -> None:
+diff --git a/music_assistant/providers/plex_connect/setup_flow.py b/music_assistant/providers/plex_connect/setup_flow.py
+index c8d04027203452ba14eb13901326a6f52d572250..ae1b9c2c0971bd3e42e2e111d64cfa65d2355baf 100644
+--- a/music_assistant/providers/plex_connect/setup_flow.py
++++ b/music_assistant/providers/plex_connect/setup_flow.py
+@@ -17,7 +17,7 @@ from music_assistant_models.enums import ConfigEntryType, ProviderType
+ from music_assistant.helpers.config_entries import PLAYBACK_TARGET_TYPES
+ from music_assistant.models.setup_flow import AbortFlow, SetupFlowError
+
+-from . import CONF_MASS_PLAYER_ID, CONF_PLEX_PROVIDER_ID, CONF_PLEXTV_TOKEN
++from . import CONF_MASS_PLAYER_ID, CONF_PLEX_PROVIDER_ID, CONF_PLEXTV_TOKEN, CONF_TRUSTED_SPEAKER
+
+ if TYPE_CHECKING:
+     from music_assistant_models.config_entries import ConfigValueType
+@@ -69,12 +69,23 @@ async def run_setup(session: SetupSession) -> None:
+             if session.context.instance_id
+             else setup_data.get(CONF_PLEXTV_TOKEN)
+         )
+-        if linked and any(
++        changed = any(
+             submitted[key] != original_values.get(key)
+             for key in (CONF_PLEX_PROVIDER_ID, CONF_MASS_PLAYER_ID)
+-        ):
++        )
++        if linked and changed:
+             errors = {"base": "plextv_unlink_required"}
+             continue
++        if (
++            changed
++            and session.context.instance_id
++            and session.mass.config.get_raw_provider_config_value(
++                session.context.instance_id, CONF_TRUSTED_SPEAKER
++            )
++            is True
++        ):
++            errors = {"base": "disable_sharing_required"}
++            continue
+         setup_data.update(submitted)
+         try:
+             await session.finish(submitted)
+diff --git a/music_assistant/providers/plex_connect/shared.py b/music_assistant/providers/plex_connect/shared.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d387f57713dcb0ec1c869bef4c6cccae6144469
+--- /dev/null
++++ b/music_assistant/providers/plex_connect/shared.py
+@@ -0,0 +1,330 @@
++"""Speaker-local operations on a verified, already active Plex queue."""
++
++from __future__ import annotations
++
++import re
++from typing import TYPE_CHECKING
++from xml.etree.ElementTree import Element, SubElement, tostring
++
++from aiohttp import web
++from music_assistant_models.enums import PlaybackState
++from music_assistant_models.errors import MediaNotFoundError
++from music_assistant_models.media_items import Track
++
++from music_assistant.constants import ATTR_ANNOUNCEMENT_IN_PROGRESS
++from music_assistant.helpers.family_mode import blocked_item
++from music_assistant.helpers.provider_access import source_owner
++
++from .access import PlaybackDenied, credential_present
++
++if TYPE_CHECKING:
++    from music_assistant_models.auth import User
++    from music_assistant_models.queue_item import QueueItem
++
++    from .access import AppliedTrack, PlaybackBinding
++    from .server import PlexRemoteControlServer
++
++
++# Never evict a used command and allow it to be replayed against a replacement.
++# This is a duplicate filter, not controller authentication.
++_COMMAND_LIMIT = 65_536
++
++
++class SharedRequest:
++    """Pin the intended generation and current item before waiting for any lock."""
++
++    def __init__(
++        self,
++        server: PlexRemoteControlServer,
++        binding: PlaybackBinding,
++        player_id: str,
++        command: str,
++        request: web.Request,
++    ) -> None:
++        """Snapshot the receiver before a competing command can replace its queue."""
++        self.server = server
++        self.binding = binding
++        self.player_id = player_id
++        self.command = command
++        self.mass = server.provider.mass
++        self.ids = server._bound_item_ids
++        self.revision = (server.play_queue_id, server.play_queue_version)
++        self.command_id = request.query.get("commandID", "0")
++        self.offset = request.query.get("offset", "")
++        self._validate_request(request)
++        data = self.mass.player_queues.queue_data_or_none(player_id)
++        if not data or data.queue.current_index is None or not data.queue.current_item:
++            raise PlaybackDenied
++        self.data = data
++        self.queue = data.queue
++        self.index = data.queue.current_index
++        self.item = data.queue.current_item
++        self.session = data.session_id
++        self.state = self.queue.state
++        self._check_player()
++        if command != "poll":
++            # Reserve before waiting: even a command overtaken by a handoff must
++            # not be accepted if it is retransmitted against the new generation.
++            replay_key = (command, int(self.command_id))
++            if (
++                replay_key in server.shared_commands
++                or len(server.shared_commands) >= _COMMAND_LIMIT
++            ):
++                raise PlaybackDenied
++            server.shared_commands.add(replay_key)
++
++    async def execute(self) -> web.Response:
++        """Run under the listener command lock with no controller or owner identity."""
++        async with (
++            self.server._queue_sync_lock,
++            self.mass.players.get_group_and_player_lock(self.player_id),
++        ):
++            user = await self._check_owner()
++            proof = self._check_track(self.item, user)
++            if self.command == "poll":
++                return self._timeline(proof, user)
++            await self._control(user)
++            return web.Response(status=200)
++
++    def _validate_request(self, request: web.Request) -> None:
++        allowed = {"commandID", "type"}
++        if self.command == "poll":
++            allowed.update(("includeMetadata", "wait"))
++        elif self.command == "seekTo":
++            allowed.add("offset")
++        elif self.command not in {"pause", "play", "stop", "skipPrevious", "skipNext"}:
++            raise PlaybackDenied
++        target = "X-Plex-Target-Client-Identifier"
++        if (
++            request.method != "GET"
++            or request.content_length not in (None, 0)
++            or "Transfer-Encoding" in request.headers
++            or credential_present(request)
++            or request.headers.getall(target, [self.server.client_id]) != [self.server.client_id]
++            or request.query.get("type", "music") != "music"
++            or any(k not in allowed or len(request.query.getall(k)) != 1 for k in request.query)
++            or not re.fullmatch(r"[0-9]{1,20}", self.command_id)
++            or (self.command != "poll" and "commandID" not in request.query)
++        ):
++            raise PlaybackDenied
++
++    def _check_player(self) -> None:
++        server = self.server
++        player = server.player
++        if (
++            not server.can_share_player(self.player_id)
++            or server._binding is not self.binding
++            or server.shared_binding is not self.binding
++            or server.shared_queue is not self.queue
++            or not self.session
++            or server.shared_session != self.session
++            or server._updating_from_plex
++            or not self.binding.identity
++            or not self.binding.userid
++            or not player
++            or player.active_source != self.player_id
++            or player.extra_data.get(ATTR_ANNOUNCEMENT_IN_PROGRESS)
++            or self.mass.players.get_active_queue(player) is not self.queue
++        ):
++            raise PlaybackDenied
++
++    async def _check_owner(self) -> User:
++        user = await self.binding.check_owner(self.player_id)
++        self._check_player()
++        data = self.mass.player_queues.queue_data_or_none(self.player_id)
++        queue = self.queue
++        if (
++            not user
++            or data is not self.data
++            or not data.playback_profile_known
++            or data.session_id != self.session
++            or data.transitioning
++            or data.queue is not queue
++            or queue.queue_id != self.player_id
++            or not queue.active
++            or not queue.available
++            or queue.ended
++            or queue.is_dynamic
++            or queue.extra_attributes.get(ATTR_ANNOUNCEMENT_IN_PROGRESS)
++            or queue.state not in (PlaybackState.PLAYING, PlaybackState.PAUSED)
++            or queue.state != self.state
++            or queue.current_index != self.index
++            or queue.current_item is not self.item
++            or not self.item.streamdetails
++            or not 0 <= self.index < len(data.items)
++            or data.items[self.index] is not self.item
++            or self.ids is not self.server._bound_item_ids
++            or self.revision != (self.server.play_queue_id, self.server.play_queue_version)
++            or len(data.items) != len(self.ids)
++            or queue.items != len(self.ids)
++            or len(set(self.ids)) != len(self.ids)
++            or tuple(self.binding.applied) != self.ids
++            or any(
++                item.queue_item_id != key for item, key in zip(data.items, self.ids, strict=True)
++            )
++        ):
++            raise PlaybackDenied
++        return user
++
++    def _check_track(self, item: QueueItem, user: User) -> AppliedTrack:
++        proof = self.binding.applied.get(item.queue_item_id)
++        track = item.media_item
++        if (
++            not proof
++            or proof.player_id != self.player_id
++            or item.queue_id != self.player_id
++            or item.userid != user.user_id
++            or not isinstance(track, Track)
++            or not item.available
++            or blocked_item(self.mass, self.queue, item)
++            or (user.provider_filter and proof.instance not in user.provider_filter)
++            or not re.fullmatch(r"/library/metadata/[0-9]+", proof.key)
++        ):
++            raise PlaybackDenied
++        sources = [p for p in self.binding.sources if p._plex_library.key == proof.section]
++        if (
++            len(sources) != 1
++            or sources[0].instance_id != proof.instance
++            or sources[0] is not self.mass.get_provider(proof.instance)
++            or sources[0]._plex_server.machineIdentifier != proof.machine
++            or source_owner(self.mass, proof.instance) != proof.owner
++            or self.server.provider._plex_server.machineIdentifier != proof.machine
++            or self.mass.get_provider(self.server.provider.instance_id) is not self.server.provider
++            or track.provider not in ("library", proof.instance)
++            or (track.provider != "library" and track.item_id != proof.key)
++            or (item.origin and item.origin.provider_instance not in (None, proof.instance))
++            or (item.origin and item.origin.item_id not in (None, proof.key))
++            or not any(
++                m.available and m.provider_instance == proof.instance and m.item_id == proof.key
++                for m in track.provider_mappings
++            )
++            or (
++                item.streamdetails
++                and (item.streamdetails.provider, item.streamdetails.item_id)
++                != (proof.instance, proof.key)
++            )
++        ):
++            raise PlaybackDenied
++        if details := item.streamdetails:
++            # The Plex provider keeps the PMS track on the stream. Inspect only
++            # already-loaded fields: PlexPartialObject may do I/O on attribute access.
++            fields = getattr(details.data, "__dict__", {})
++            if fields.get("librarySectionID") != proof.section or fields.get("key") != proof.key:
++                raise PlaybackDenied
++        self.mass.music.check_item_playable_for_user(track, user)
++        return proof
++
++    def _timeline(self, proof: AppliedTrack, user: User) -> web.Response:
++        """Give Plexamp the current rating ID for its own authenticated PMS lookup."""
++        track = self.item.media_item
++        if not isinstance(track, Track):
++            raise PlaybackDenied
++        duration = round((self.item.duration or 0) * 1000)
++        controls = ["playPause", "stop"]
++        if (
++            duration
++            and self.state == PlaybackState.PLAYING
++            and self.item.streamdetails
++            and self.item.streamdetails.allow_seek
++        ):
++            controls.append("seekTo")
++        for step, command in ((-1, "skipPrevious"), (1, "skipNext")):
++            if 0 <= (index := self.index + step) < len(self.data.items):
++                try:
++                    self._check_track(self.data.items[index], user)
++                except PlaybackDenied, MediaNotFoundError:
++                    continue
++                controls.append(command)
++        root = Element("MediaContainer", commandID=self.command_id)
++        SubElement(
++            root,
++            "Timeline",
++            type="music",
++            state=self.state.value,
++            title=track.name,
++            machineIdentifier=proof.machine,
++            ratingKey=proof.key.rsplit("/", 1)[1],
++            duration=str(duration),
++            time=str(max(0, round(self.queue.corrected_elapsed_time * 1000))),
++            controllable=",".join(controls),
++        )
++        for kind in ("video", "photo"):
++            SubElement(root, "Timeline", type=kind, state="stopped")
++        return web.Response(
++            text=tostring(root, encoding="unicode"),
++            content_type="text/xml",
++            headers={
++                "X-Plex-Client-Identifier": self.server.client_id,
++                "Cache-Control": "no-store",
++            },
++        )
++
++    async def _control(self, user: User) -> None:
++        queues = self.mass.player_queues
++        if self.command == "pause" and self.state == PlaybackState.PLAYING:
++            await queues.pause(self.player_id)
++        elif self.command == "play" and self.state == PlaybackState.PAUSED:
++            if queues.has_lost_paused_stream(self.player_id):
++                raise PlaybackDenied
++            await queues.unpause_current(self.player_id)
++        elif self.command == "stop":
++            await queues.stop(self.player_id)
++            self.server.withdraw_sharing()
++        else:
++            await self._move(user)
++
++    async def _move(self, user: User) -> None:
++        position = 0
++        index = self.index
++        if self.command == "seekTo":
++            if (
++                self.state != PlaybackState.PLAYING
++                or not self.item.streamdetails
++                or not self.item.streamdetails.allow_seek
++                or not re.fullmatch(r"[0-9]{1,12}", self.offset)
++                or not self.item.duration
++                or int(self.offset) >= self.item.duration * 1000
++            ):
++                raise PlaybackDenied
++            position = int(self.offset) // 1000
++        elif self.command in ("skipNext", "skipPrevious"):
++            index += 1 if self.command == "skipNext" else -1
++        else:
++            raise PlaybackDenied
++        if not 0 <= index < len(self.data.items):
++            raise PlaybackDenied
++        target = self.data.items[index]
++        proof = self._check_track(target, user)
++
++        def eligible() -> bool:
++            return (
++                self.server.shared_binding is self.binding
++                and self.server.can_share_player(self.player_id)
++                and self.server._bound_item_ids is self.ids
++                and self.queue.current_item is self.item
++                and self.queue.state == self.state
++                and not blocked_item(self.mass, self.queue, target)
++            )
++
++        async def recheck(prepared: QueueItem) -> None:
++            owner = await self._check_owner()
++            self._check_track(self.item, owner)
++            self._check_track(target, owner)
++            if (
++                prepared.queue_item_id != target.queue_item_id
++                or self.data.items[index] is not target
++                or not prepared.streamdetails
++            ):
++                raise PlaybackDenied
++            self._check_track(prepared, owner)
++
++        await self.mass.player_queues.play_exact_item(
++            self.player_id,
++            target,
++            position,
++            recheck,
++            source=(proof.instance, proof.key),
++            eligible=eligible,
++        )
++        if self.server.shared_binding is self.binding and self.queue.current_item is target:
++            self.server.shared_session = self.data.session_id
+diff --git a/music_assistant/providers/plex_connect/strings.json b/music_assistant/providers/plex_connect/strings.json
+index 211f772b030d95b16b9713f5c04349428b1fbf79..974abd772408912e92feb14611511e9815bebbcb 100644
+--- a/music_assistant/providers/plex_connect/strings.json
++++ b/music_assistant/providers/plex_connect/strings.json
+@@ -25,6 +25,13 @@
+         "cloud": "Cloud"
+       }
+     },
++    "trusted_speaker_warning": {
++      "label": "Privacy warning: If enabled, anyone who can reach this Companion receiver can see the current title, Plex server and track identifiers, progress and playback state, even for private music. They can pause, resume, stop, seek and skip through the existing queue. This does not authenticate listeners or restrict access to your local network."
++    },
++    "trusted_speaker": {
++      "label": "Trusted speaker — allow shared playback controls",
++      "description": "I accept this exposure for this speaker. Save, then start playback from Plexamp on this ungrouped speaker. New music and queue edits still require authorization. Switch off and save to withdraw access immediately."
++    },
+     "port": {
+       "label": "Network Port",
+       "description": "TCP port this player is advertised and reachable on in Plex apps. Leave empty to auto-assign a free port and remember it for this instance."
+@@ -88,6 +95,7 @@
+     }
+   },
+   "errors": {
++    "disable_sharing_required": "Turn off shared playback controls in this plugin's settings before changing the player or Plex music source.",
+     "plextv_unlink_required": "Unlink from plex.tv in this plugin's settings before changing the player or Plex music source."
+   },
+   "manifest": {

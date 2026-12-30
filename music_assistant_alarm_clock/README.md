@@ -1,5 +1,19 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.25 — Shared Plexamp controls
+
+**Off by default. Anyone who can reach an opted-in Plex Connect receiver
+can see the current title, Plex server and track identifiers, progress and
+playback state, even for private music.** They can pause, resume, stop,
+seek within a track and skip through authorised neighbours in the queue.
+Repeated skips can reveal more titles.
+
+For one ungrouped speaker, an administrator can enable **Trusted speaker —
+allow shared playback controls** in its Plex Connect settings, save and
+start a fresh authenticated handoff from Plexamp. This grants no library
+access or queue editing rights. Switch it off and save to withdraw access
+immediately. Updating Music Assistant interrupts playback.
+
 ## 2.11.1-alarmclock.24 — MA Family TV speakers
 
 With MA Family for Android TV 1.0.0-ferny.17 or later, the built-in TV
