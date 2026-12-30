@@ -1,5 +1,5 @@
 diff --git a/pyproject.toml b/pyproject.toml
-index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..424940ab6bb47b116493575dbf5949529ee3e8ef 100644
+index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..cf45510b008efb0850d2adff77e9264cd80710f2 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
@@ -7,7 +7,7 @@ index ceb7f615de0abbffd2e9f3a5f18c22f95e75a5fb..424940ab6bb47b116493575dbf594952
  name         = "music-assistant-frontend"
  # The version is set by GH action on release
 -version = "0.0.0"
-+version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family6.footer2"
++version = "2.17.405.post1+alarmclock.profile1.diag1.ready1.filters2.family7.footer2"
  license      = "Apache-2.0"
  description  = "The Music Assistant frontend"
  readme       = "README.md"
@@ -1585,6 +1585,82 @@ index 453bceeee1757cb0cff68868fcb61ad838be8006..e5564e1e291b1cbbaf13e580986c7254
 
  const marqueeSync = new MarqueeTextSync();
 
+diff --git a/src/layouts/default/PlayerOSD/QueueListItem.vue b/src/layouts/default/PlayerOSD/QueueListItem.vue
+index 834e25d78b3549c38a1215fafcfeb6703aeab1b0..1b42df97ef4f7afa6020fb464b4fd7037b4b86e2 100644
+--- a/src/layouts/default/PlayerOSD/QueueListItem.vue
++++ b/src/layouts/default/PlayerOSD/QueueListItem.vue
+@@ -46,12 +46,20 @@
+
+     <!-- title + subtitle -->
+     <div class="qitem__body">
+-      <MarqueeText :sync="marqueeSync" :disabled="!marqueeActive">
+-        <span class="qitem__title">
+-          {{ title }}
+-          <span v-if="version" class="opacity-70">({{ version }})</span>
+-        </span>
+-      </MarqueeText>
++      <div class="flex min-w-0 items-center">
++        <MarqueeText
++          class="min-w-0 w-fit"
++          :sync="marqueeSync"
++          :disabled="!marqueeActive"
++        >
++          <span class="qitem__title">
++            {{ title }}
++            <span v-if="version" class="opacity-70">({{ version }})</span>
++          </span>
++        </MarqueeText>
++        <CurrentExplicitChip v-if="hasCurrentRating" />
++        <TrackExplicit v-else-if="ratingTrack" :item="ratingTrack" />
++      </div>
+       <div v-if="artistName" class="qitem__subtitle">
+         <MarqueeText
+           class="qitem__artist"
+@@ -137,13 +145,15 @@ import MiniEqualizer from "@/components/MiniEqualizer.vue";
+ import NowPlayingBadge from "@/components/NowPlayingBadge.vue";
+ import PartyPlayerBadge from "@/components/party/PartyPlayerBadge.vue";
+ import TooltipIcon from "@/components/TooltipIcon.vue";
++import TrackExplicit from "@/components/TrackExplicit.vue";
+ import { Button } from "@/components/ui/button";
+ import { useHoldToOpenMenu } from "@/composables/useHoldToOpenMenu";
+ import { useActiveTrackWaveform } from "@/composables/useActiveTrackWaveform";
+ import { MarqueeTextSync } from "@/helpers/marquee_text_sync";
+ import { formatDuration } from "@/helpers/utils";
+-import { QueueItem } from "@/plugins/api/interfaces";
++import { MediaType, type QueueItem } from "@/plugins/api/interfaces";
+ import { $t } from "@/plugins/i18n";
+ import { store } from "@/plugins/store";
++import CurrentExplicitChip from "./CurrentExplicitChip.vue";
+ import {
+   EllipsisVerticalIcon,
+@@ -207,6 +217,27 @@ const title = computed(() => props.item.media_item?.name || props.item.name);
+
+ const version = computed(() => props.item.media_item?.version);
+
++const hasCurrentRating = computed(() => {
++  const queue = store.activePlayerQueue;
++  return (
++    props.state === "playing" &&
++    props.item.media_item?.media_type === MediaType.TRACK &&
++    queue?.active &&
++    queue.queue_id === props.item.queue_id &&
++    queue.current_item?.queue_item_id === props.item.queue_item_id &&
++    queue.extra_attributes?.current_explicit != null
++  );
++});
++
++const ratingTrack = computed(() => {
++  const track = props.item.media_item;
++  if (track?.media_type !== MediaType.TRACK) return;
++  // Slim queue rows keep automatic evidence separately. Pass it as a
++  // metadata hint so the normal list rating still gives clean marks priority.
++  if (props.item.extra_attributes?.family_mode_flagged !== true) return track;
++  return { ...track, metadata: { ...track.metadata, explicit: true } };
++});
++
+ const artistName = computed(() => {
+   const mediaItem = props.item.media_item;
+   if (mediaItem && "artists" in mediaItem && mediaItem.artists.length) {
 diff --git a/src/plugins/api/index.ts b/src/plugins/api/index.ts
 index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf0e47532d 100644
 --- a/src/plugins/api/index.ts
@@ -1606,6 +1682,18 @@ index 197a4f7512dba926b037bea419319ba1a58fdda2..e519a08d9bf7d03260835c60b62cc0cf
    public async getPlayerQueues(): Promise<PlayerQueue[]> {
      // Get all registered PlayerQueues
      return this.sendCommand("player_queues/all");
+diff --git a/src/plugins/api/interfaces.ts b/src/plugins/api/interfaces.ts
+index f00d53f7173e7247882d8aaac15e47c429d591d9..1bcf53402114181e755ac4dc05b6b0efb0c245a0 100644
+--- a/src/plugins/api/interfaces.ts
++++ b/src/plugins/api/interfaces.ts
+@@ -1612,6 +1612,7 @@ export interface QueueItem {
+   added_by_autoplay?: boolean;
+   // Party: extra_attributes for guest-added items
+   extra_attributes?: {
++    family_mode_flagged?: boolean;
+     party_guest?: boolean; // true if added by party guest
+     party_boosted?: boolean; // true if added as "boost" (play next)
+     party_skip_votes?: number; // guests that voted to skip this (currently playing) item
 diff --git a/src/translations/en.json b/src/translations/en.json
 index 9f37a95d209dc2f6f8d8fc90d42aafb7f00be160..382c22bd3571cf125f22312be91b6b9ba50d04ae 100644
 --- a/src/translations/en.json
@@ -3549,6 +3637,121 @@ index fe05e7245742e8ab67a51598a530b396310fe152..aea38bae189684cee6d91e7b146ff30f
    });
  });
 
+diff --git a/tests/layouts/QueueListItem.test.ts b/tests/layouts/QueueListItem.test.ts
+index 255bbd50642cbfeb8aaf124d30c6185729d62c14..27959cbbf04c5eab7a575323301a811e7755474b 100644
+--- a/tests/layouts/QueueListItem.test.ts
++++ b/tests/layouts/QueueListItem.test.ts
+@@ -2,9 +2,12 @@ import QueueListItem from "@/layouts/default/PlayerOSD/QueueListItem.vue";
+ import TouchEvents from "@/plugins/touchEvents";
+ import { $t } from "@/plugins/i18n";
+ import type { QueueItem } from "@/plugins/api/interfaces";
++import { store } from "@/plugins/store";
++import { playerQueue } from "../fixtures/playerQueue";
+ import { queueItem } from "../fixtures/queueItem";
++import { radio } from "../fixtures/radio";
+ import { track } from "../fixtures/track";
+-import { mount } from "@vue/test-utils";
++import { flushPromises, mount } from "@vue/test-utils";
+ import { nextTick } from "vue";
+ import {
+   afterEach,
+@@ -16,10 +19,18 @@ import {
+   vi,
+ } from "vitest";
+
++const ratings = vi.hoisted(() => vi.fn());
++vi.mock("@/plugins/auth", () => ({ authManager: { hasScope: () => true } }));
+ vi.mock("@/plugins/router", () => ({ default: { push: vi.fn() } }));
+ vi.mock("@/plugins/api", () => {
+-  const api = { subscribe: vi.fn(() => () => {}), providers: {}, players: {} };
+-  return { api, default: api };
++  const api = {
++    subscribe: vi.fn(() => () => {}),
++    providers: {},
++    players: {},
++    state: { value: "initialized" },
++    sendCommand: ratings,
++  };
++  return { api, default: api, ConnectionState: { INITIALIZED: "initialized" } };
+ });
+ vi.mock("@/plugins/vuetify", () => ({
+   default: { theme: { current: { value: { dark: false } } } },
+@@ -143,6 +154,7 @@ describe("QueueListItem title", () => {
+     );
+
+     expect(wrapper.find(".qitem__title").text()).toBe("Some song (Live)");
++    wrapper.unmount();
+   });
+
+   it("shows only the name when the track has no version", () => {
+@@ -153,3 +165,67 @@ describe("QueueListItem title", () => {
+     expect(wrapper.find(".qitem__title").text()).toBe("Some song");
++    wrapper.unmount();
+   });
+ });
++
++describe("QueueListItem explicit labels", () => {
++  beforeEach(() => {
++    Object.assign(store, { currentUser: { user_id: "listener" } });
++    ratings.mockReset();
++  });
++
++  afterEach(() => {
++    Object.assign(store, { currentUser: undefined, activePlayerQueue: undefined });
++  });
++
++  it.each(["played", "buffered", "upcoming"] as const)(
++    "shows a manual mark beside the scrolling title in a %s row",
++    async (state) => {
++      ratings.mockResolvedValue({ "1": { status: "manual", revision: "r1" } });
++      const row = mountItem(queueItem({ media_item: track({ version: "Live" }) }));
++      try {
++        await row.setProps({ state });
++        await flushPromises();
++        expect(row.get(".qitem__title").text()).toBe("Track (Live)");
++        expect(row.get(".qitem__body > div > .explicit-chip").text()).toBe($t("tooltip.explicit"));
++        expect(row.find(".track-explicit").exists()).toBe(false);
++        await row.setProps({ item: queueItem({ media_item: radio() }) });
++        expect(row.find(".explicit-chip").exists()).toBe(false);
++      } finally {
++        row.unmount();
++      }
++    },
++  );
++
++  it("respects clean overrides on slim rows and never changes their metadata", async () => {
++    const item = queueItem({ media_item: track(), extra_attributes: { family_mode_flagged: true } });
++    ratings.mockResolvedValueOnce({}).mockResolvedValueOnce({ "2": { status: "clean", revision: "r2" } });
++    const row = mountItem(item);
++    try {
++      await flushPromises();
++      expect(row.find(".explicit-chip").exists()).toBe(true);
++      expect(item.media_item?.metadata.explicit).toBeUndefined();
++      await row.setProps({ item: { ...item, media_item: track({ item_id: "2" }) } });
++      await flushPromises();
++      expect(row.find(".explicit-chip").exists()).toBe(false);
++    } finally {
++      row.unmount();
++    }
++  });
++
++  it("uses the live rating only for the exact now-playing item", async () => {
++    const item = queueItem({ media_item: track() });
++    const queue = playerQueue({ current_item: item, extra_attributes: { current_explicit: "detected" } });
++    Object.assign(store, { activePlayerQueue: queue });
++    ratings.mockResolvedValue({});
++    const row = mountItem(item);
++    try {
++      await row.setProps({ state: "playing" });
++      expect(row.findAll(".explicit-chip")).toHaveLength(1);
++      await row.setProps({ item: { ...item, queue_item_id: "other" } });
++      await flushPromises();
++      expect(row.find(".explicit-chip").exists()).toBe(false);
++    } finally {
++      row.unmount();
++    }
++  });
++});
 diff --git a/tests/views/EditConfig.test.ts b/tests/views/EditConfig.test.ts
 index 0bf12e9e2ae3161f1d69e888137603263bd73dd7..989eb2f77b87ac86ea3ad5e6d239c0042214286d 100644
 --- a/tests/views/EditConfig.test.ts

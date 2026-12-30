@@ -1,5 +1,12 @@
 # Music Assistant — 2.11.1
 
+## 2.11.1-alarmclock.27 — Explicit labels in the queue
+
+The fullscreen queue now shows the same **Explicit** chip as the library
+and playlists beside flagged tracks in Previously Played, Now Playing and
+Up Next. The chip stays visible when a long title scrolls.
+Updating Music Assistant interrupts playback.
+
 ## 2.11.1-alarmclock.26 — Library Guard and Plexamp queues
 
 **Library Guard is off by default, including on upgrades from `.25`. Anyone
