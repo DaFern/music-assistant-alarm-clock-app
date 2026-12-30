@@ -14,6 +14,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             if os.environ.get("PLAYBACK_PROFILE_NATIVE_PROOF") == "1":
                 self.fail("Native Music Assistant runtime is missing")
             self.skipTest("Requires the isolated native MA image")
+        from music_assistant.constants import CONF_PLAYER_QUEUES
         from music_assistant.controllers.player_queues.controller import PlayerQueuesController
         from music_assistant.controllers.player_queues.state import PlayerQueueData
         from music_assistant.controllers.webserver.helpers.auth_middleware import (
@@ -33,6 +34,11 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         set_current_user(self.viewer)
         self.ctrl = ctrl = PlayerQueuesController.__new__(PlayerQueuesController)
         ctrl.mass = MagicMock()
+        self.library_guard = None
+        ctrl.mass.config.get_raw_core_config_value.side_effect = (
+            lambda domain, key, default=None: self.library_guard
+            if (domain, key) == (CONF_PLAYER_QUEUES, "library_guard") else default
+        )
         ctrl.logger = Mock()
         ctrl.mass.providers = []
         ctrl.mass.players.get_player = Mock(
@@ -84,19 +90,40 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_add_and_play_next_preserve_owner_current_item_and_autoplay(self):
+        self.library_guard = True
+        await self.check_add_and_play_next(self.owner)
+
+    async def test_unset_library_guard_credits_requester_on_existing_queue(self):
+        await self.check_stock_additions()
+
+    async def test_disabled_library_guard_credits_requester_on_existing_queue(self):
+        self.library_guard = False
+        await self.check_stock_additions()
+
+    async def check_stock_additions(self):
+        self.owner.provider_filter = ["different-provider"]
+        self.viewer.provider_filter = ["test"]
+        await self.check_add_and_play_next(self.viewer)
+        self.ctrl.mass.webserver.auth.get_user.assert_not_awaited()
+
+    async def check_add_and_play_next(self, expected_user):
         from music_assistant_models.enums import PlaybackState, QueueOption
 
         current = self.data.items[0]
         for option in (QueueOption.ADD, QueueOption.NEXT):
-            await self.ctrl.play_media("q1", self.track(option.value), option)
+            track = self.track(option.value)
+            await self.ctrl.play_media("q1", track, option)
+            self.ctrl.mass.music.check_item_playable_for_user.assert_any_call(track, self.viewer)
             self.assertEqual(self.data.userid, self.owner.user_id)
+            self.assertEqual(self.data.items[1].media_item.item_id, track.item_id)
+            self.assertEqual(self.data.items[1].userid, expected_user.user_id)
             self.assertIs(self.data.queue.current_item, current)
             self.assertIn(current, self.data.items)
             self.assertEqual(self.data.queue.state, PlaybackState.PAUSED)
             self.assertFalse(self.data.autoplay_override)
             self.assertEqual(
                 self.ctrl._media_resolver._resolve_media_items.call_args.kwargs["userid"],
-                self.owner.user_id,
+                expected_user.user_id,
             )
         self.ctrl.play_index.assert_not_awaited()
 
@@ -104,6 +131,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         from music_assistant_models.enums import QueueOption
         from music_assistant_models.errors import InsufficientPermissions
 
+        self.library_guard = True
         self.owner.provider_filter = ["different-provider"]
         before = self.data.to_cache()
         with self.assertRaises(InsufficientPermissions):
@@ -116,6 +144,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         from music_assistant_models.errors import InsufficientPermissions
         from music_assistant_models.media_items import Audiobook, ProviderMapping
 
+        self.library_guard = True
         self.owner.provider_filter = ["shared"]
         book = Audiobook(
             item_id="1", provider="library", name="Book", duration=600,
